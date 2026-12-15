@@ -236,8 +236,8 @@ class GuardWithRealKaeasy(IsolatedKaeasy, unittest.TestCase):
         self.assertTrue(cm.exception.version and cm.exception.version[0].isdigit())
 
     def test_the_dash_is_fixed_not_blocked(self):
-        fixed, _ = social_copy.guard("დაადგინა – საქართველომ გადაიხადოს", plugins_dir=KAEASY_PLUGINS)
-        self.assertNotIn("–", fixed)
+        fixed, _ = social_copy.guard("დაადგინა \u2013 საქართველომ გადაიხადოს", plugins_dir=KAEASY_PLUGINS)
+        self.assertNotIn("\u2013", fixed)
 
 
 class QuarantineLedger(unittest.TestCase):
