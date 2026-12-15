@@ -218,10 +218,13 @@ def review(day: str | None = None, model: str | None = None, dry: bool = False,
     # {"pairs": 0, "accepted": []} and read as "the Georgian was fine", which is how five failed chunks
     # went unnoticed on 2026-11-19. Silence about a day must be earned by reading it.
     if chunks == 0 or failures >= chunks:
-        return {"day": day or records[0].get("day"), "records": len(records), "chars": len(text),
-                "chunks": chunks, "chunk_failures": failures, "pairs": 0,
-                "accepted": [], "rejected": [],
-                "error": f"the reader failed on {failures} of {chunks} chunks: the day was not reviewed"}
+        failed = {"day": day or records[0].get("day"), "records": len(records), "chars": len(text),
+                  "chunks": chunks, "chunk_failures": failures, "pairs": 0,
+                  "accepted": [], "rejected": [],
+                  "error": f"the reader failed on {failures} of {chunks} chunks: the day was not reviewed"}
+        if not dry:  # the failure is data too: the report builder reads it and refuses to call the day clean
+            _write_report(failed)
+        return failed
     if dry:
         accepted, rejected = [], [{"note": "dry run, nothing written"}]
     else:
@@ -230,10 +233,17 @@ def review(day: str | None = None, model: str | None = None, dry: bool = False,
               "chunks": chunks, "chunk_failures": failures, "reader": reader.last_backend(),
               "coverage": cov, "pairs": len(pairs), "accepted": accepted, "rejected": rejected}
     if not dry:
-        REPORTS.mkdir(parents=True, exist_ok=True)
-        (REPORTS / f"{report['day']}.json").write_text(json.dumps(report, ensure_ascii=False, indent=1),
-                                                     encoding="utf-8")
+        _write_report(report)
     return report
+
+
+def _write_report(report: dict) -> None:
+    """`<day>.json`, whole or not at all: written beside the target and renamed over it."""
+    REPORTS.mkdir(parents=True, exist_ok=True)
+    target = REPORTS / f"{report['day']}.json"
+    tmp = target.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(target)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -242,12 +252,20 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--day", default=None, help="YYYY-MM-DD (default: today)")
     ap.add_argument("--model", default=None)
     ap.add_argument("--dry", action="store_true", help="read and report, write nothing to kaeasy")
+    ap.add_argument("--full", action="store_true", help="print the whole report instead of one summary line")
     a = ap.parse_args(argv)
     r = review(a.day, a.model, a.dry)
-    print(json.dumps(r, ensure_ascii=False, indent=1)[:4000])
+    # The report itself is `reports/<day>.json`, written whole by review(). What goes to stdout is a
+    # display line: it used to be the report cut at 4000 characters and redirected into a data file by
+    # the wrapper, which parsed the cut file on 7 of 27 days (audit 2026-12-15, P1-1).
+    if a.full:
+        print(json.dumps(r, ensure_ascii=False, indent=1))
+    else:
+        from ops import corpus_report
+        print(corpus_report.summary_line(r) + (f" ERROR: {r['error']}" if r.get("error") else ""))
     # A day that was not read is a failure the caller must see: the cron wrapper prints one line and the
     # platform watchdog treats a non-zero exit as a real stall. Exit 0 here would hide it as "clean".
-    return 3 if r.get("error") else 0
+    return 3 if r.get("error") or not r.get("records") else 0
 
 
 if __name__ == "__main__":
