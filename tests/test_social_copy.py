@@ -17,7 +17,13 @@ KAEASY_PLUGINS = "/root/.hermes/shared-plugins"
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
-class SocialCopyBrandPortability(unittest.TestCase):
+class SocialCopyBrandPortability(IsolatedKaeasy, unittest.TestCase):
+    def setUp(self):
+        self.isolate()  # an earlier test in a full run leaves the real (or a fake) `kaeasy` in sys.modules
+
+    def tearDown(self):
+        self.restore()
+
     def test_sitech_caption_uses_pack_hashtags_wordmark_and_has_no_tbilisi_leak(self):
         cap = social_copy.caption(
             "ახალი ხელსაწყო დეველოპერებისთვის",
