@@ -23,7 +23,9 @@ import shutil
 import subprocess
 
 AGY = os.environ.get("TT_AGY_BIN") or "/root/.local/bin/agy"
-DEFAULT_MODEL = os.environ.get("TT_READER_MODEL") or "gemini-3.8-flash-high"
+# An id `agy models` lists. The old default, gemini-3.8-flash-high, is not in that list (audit 2026-12-15,
+# P1-7), so a caller that named no model got "invalid model selection" from agy.
+DEFAULT_MODEL = os.environ.get("TT_READER_MODEL") or "gemini-4-neon-high"
 TIMEOUT = int(os.environ.get("TT_READER_TIMEOUT", "240"))
 
 
@@ -40,8 +42,12 @@ def backend() -> str:
     return "agy" if available() else "writer"
 
 
+class AgyUnavailable(RuntimeError):
+    """agy answered nothing and the caller asked for no other backend (`agy_only=True`)."""
+
+
 def ask(prompt: str, *, model: str | None = None, max_tokens: int = 1500, json_out: bool = False,
-        schema: dict | None = None) -> str:
+        schema: dict | None = None, agy_only: bool = False) -> str:
     """One question, one answer, whichever backend is configured.
 
     json_out asks agy for its own JSON envelope so the answer can be read out of `response` rather than
@@ -52,6 +58,10 @@ def ask(prompt: str, *, model: str | None = None, max_tokens: int = 1500, json_o
     the writer fallback: the writer serves its own ids and answers 404 for an agy name (measured
     2026-11-19: a review that asked for gemini-4-neon-high lost all five chunks this way, while the
     caller reported a clean '0 pairs found'). The fallback runs on the writer's own model.
+
+    `agy_only` is for a caller whose answer is only worth having from agy (the video proofread: the writer
+    marking its own homework is not a second reader). Then there is no writer fallback: an agy that
+    answered nothing raises AgyUnavailable and `last_backend()` reads "none".
     """
     if backend() == "agy":
         answer = _agy(prompt, model=model, json_out=json_out, schema=schema)
@@ -60,6 +70,9 @@ def ask(prompt: str, *, model: str | None = None, max_tokens: int = 1500, json_o
             return answer
         # An agy that answered nothing (a permission denial, a killed run) must not silently become an
         # empty answer: fall through to the writer model, which is slower but always present.
+    if agy_only:
+        _set_backend("none")
+        raise AgyUnavailable(f"agy answered nothing (model {model or DEFAULT_MODEL}, backend {backend()})")
     from tt_shorts import writer
     _set_backend("writer")
     return writer._call(prompt, writer.MODEL, max_tokens=max_tokens)

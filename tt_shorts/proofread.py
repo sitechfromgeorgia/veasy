@@ -1,17 +1,21 @@
-"""deepseek proofread: a model reads the Georgian before anything is published.
+"""Proofread: a second model (Antigravity) reads the Georgian before anything is published.
 
 The owner, 2026-11-18: "ტექსტები სანამ დადებ რილსებზე გადაამოწმე დიფსიკის მოდელით რითაც შენ ხარ თორე
 ძალიან ყლეობები იწერება რა". He is right: the rule gate checks numbers, quotes, lengths and pattern
 rules, but nobody read the sentences. "80 წლის მოქცევარი" is not a Georgian word and no rule had an
 opinion about it.
 
-This module asks the writer model itself, with no temperature and one narrow question per story: read
+This module asks the reader, with one narrow question per story: read
 this Georgian, list every word or phrase that is not Georgian, not used, or says something the sources
 do not. It answers as strict JSON. A story with a blocking finding is repaired once and re-read; a story
 that still fails is refused, not published.
 
 Design rules:
-- The model is the same one that writes (deepseek through the configured provider), so no new service.
+- The reader is Antigravity (`agy`), never the writer. Until 2026-12-15 the writer's own model id was passed
+  on to `agy --model`; agy logged "not recognized as a known model" 142 + 16 times, `reader.ask` fell back
+  to the writer, and the "proofread" was the writer reading its own text (audit P0-1). Now the model is an
+  agy id (`gemini-4-neon-high`, then `claude-sonnet-5-5-high`, both in `agy models`), the call is one
+  structured turn, and when no agy answered the story is HELD: `Unavailable` is raised, never `[]`.
 - The check is deterministic in shape: a JSON array we validate, never prose we interpret.
 - A finding is only blocking when it names a span that exists in the text. A hallucinated finding about
   words that are not there cannot block a story.
@@ -21,9 +25,31 @@ Design rules:
 from __future__ import annotations
 
 import json
+import os
 import re
+import sys
 
-from tt_shorts import writer
+# agy model ids, as `agy models` lists them (checked 2026-12-15). The second is a separate quota from the first.
+MODEL = os.environ.get("TT_PROOFREAD_MODEL") or "gemini-4-neon-high"
+FALLBACK_MODEL = os.environ.get("TT_PROOFREAD_FALLBACK_MODEL") or "claude-sonnet-5-5-high"
+
+# One structured turn (reader._agy: `--json-schema`). Without a schema agy behaves as an agent loop.
+SCHEMA = {
+    "type": "object",
+    "properties": {"findings": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"span": {"type": "string"}, "problem": {"type": "string"}, "fix": {"type": "string"}},
+        "required": ["span"]}}},
+    "required": ["findings"],
+}
+
+
+class Unavailable(RuntimeError):
+    """No agy backend gave a usable answer, so this text has not been proofread and must not go out.
+
+    `transient` tells the queue to try again later (queue.classify) instead of calling the job a content
+    failure; after its attempts the job is failed, never published."""
+    transient = True
 
 # One narrow instruction. The reader is asked for defects, not for style, and told to be silent when the
 # text is clean: a gate that always finds something is a gate that never passes.
@@ -108,16 +134,63 @@ def _parse(answer: str) -> list[dict]:
     return out
 
 
+def agy_models(model: str | None = None) -> list[str]:
+    """The agy ids to try, in order. A caller's `model` is honoured only when it looks like an agy id: the
+    writer's ids (`nvidia/…:free`, `deepseek/…`) carry a slash or a colon and are what broke this gate."""
+    first = model if model and "/" not in model and ":" not in model else MODEL
+    out = [first]
+    if FALLBACK_MODEL not in out:
+        out.append(FALLBACK_MODEL)
+    return out
+
+
+def _answered(answer: str) -> bool:
+    """Did the reader give the verdict object (even an empty list)? Prose or a cut JSON is not an answer."""
+    m = re.search(r"\{.*\}", answer or "", re.S)
+    if not m:
+        return False
+    try:
+        data = json.loads(m.group(0))
+    except (ValueError, TypeError):
+        return False
+    return isinstance(data, dict) and isinstance(data.get("findings"), list)
+
+
+def _hold(reason: str) -> Unavailable:
+    print(f"proofread: HELD, {reason}", file=sys.stderr)
+    try:
+        from tt_shorts import store
+        store.log("proofread_held", reason=reason[:300])
+    except Exception:  # noqa: BLE001 - the log line above is the record when the store is unavailable
+        pass
+    return Unavailable(reason)
+
+
 def findings(story: dict, model: str | None = None) -> list[dict]:
-    """Every finding the reader names, kept only when its span really occurs in the story."""
+    """Every finding the reader names, kept only when its span really occurs in the story.
+
+    Raises Unavailable when no agy model answered. A story is proofread by agy or it is not published."""
     text = _text_of(story)
     if len(text) < 40:
         return []
-    try:
-        from tt_shorts import reader
-        answer = reader.ask(PROMPT + text, model=model, max_tokens=900, json_out=True)
-    except Exception:  # noqa: BLE001 - a reader that cannot answer must not block publishing
-        return []
+    from tt_shorts import reader
+    answer, tried = "", []
+    for m in agy_models(model):
+        try:
+            got = reader.ask(PROMPT + text, model=m, max_tokens=900, json_out=True, schema=SCHEMA, agy_only=True)
+        except Exception as e:  # noqa: BLE001 - recorded in `tried`, then the next agy model
+            tried.append(f"{m}: {type(e).__name__}: {str(e)[:100]}")
+            continue
+        if reader.last_backend() != "agy":
+            tried.append(f"{m}: answered by backend {reader.last_backend()!r}, not agy")
+            continue
+        if not _answered(got):
+            tried.append(f"{m}: no verdict in the answer")
+            continue
+        answer = got
+        break
+    if not answer:
+        raise _hold("no agy backend answered the proofread (" + "; ".join(tried) + ")")
     found = _parse(answer)
     # A finding about words that are not in the text is the reader's own invention.
     found = [f for f in found if f["span"] in text]

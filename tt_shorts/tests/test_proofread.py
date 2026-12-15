@@ -9,7 +9,11 @@ switch. The model's own answers are checked live in the run that follows, becaus
 calls a remote model is a flaky test.
 """
 
+import contextlib
+import io
+import json
 import unittest
+from unittest import mock
 
 from tt_shorts import proofread
 
@@ -153,3 +157,136 @@ class ReaderTest(unittest.TestCase):
             self.assertEqual(reader.backend(), "writer")
         finally:
             reader.AGY = old
+
+
+class AgyFailClosedTest(unittest.TestCase):
+    """The proofread must be read by agy, with an agy model id, or the story is held (audit 2026-12-15, P0-1).
+
+    agy is mocked everywhere here: `reader.ask` is replaced, so no model is called."""
+
+    STORY = {"narration": "თბილისის სასამართლომ გიორგი უძილაურს ათი წლით თავისუფლების აღკვეთა მიუსაჯა."
+                          " ეს ტექსტი საკმარისად გრძელია შესამოწმებლად.", "scenes": []}
+    CLEAN = '{"findings": []}'
+
+    def setUp(self):
+        from tt_shorts import reader
+        self.reader = reader
+        self._backend = reader._LAST_BACKEND
+
+    def tearDown(self):
+        self.reader._LAST_BACKEND = self._backend
+
+    def fake(self, answers):
+        """A reader.ask that returns/raises the scripted answers in order and records the models asked."""
+        calls = []
+
+        def ask(prompt, *, model=None, max_tokens=0, json_out=False, schema=None, agy_only=False):
+            calls.append({"model": model, "schema": schema, "agy_only": agy_only})
+            a = answers[len(calls) - 1]
+            if isinstance(a, Exception):
+                self.reader._set_backend("none")
+                raise a
+            self.reader._set_backend(a[0])
+            return a[1]
+        return ask, calls
+
+    def test_the_default_models_are_agy_ids_that_agy_lists(self):
+        self.assertEqual(proofread.MODEL, "gemini-4-neon-high")
+        self.assertEqual(proofread.FALLBACK_MODEL, "claude-sonnet-5-5-high")
+        self.assertEqual(proofread.agy_models(), ["gemini-4-neon-high", "claude-sonnet-5-5-high"])
+
+    def test_the_writers_model_id_is_never_forwarded(self):
+        for writer_id in ("nvidia/nemotron-3-ultra-550b-a55b:free", "deepseek/deepseek-v4.1-flash",
+                          "openai/gpt-oss-120b"):
+            self.assertEqual(proofread.agy_models(writer_id)[0], "gemini-4-neon-high")
+        self.assertEqual(proofread.agy_models("claude-opus-5-5-high")[0], "claude-opus-5-5-high")
+
+    def test_a_clean_agy_answer_passes_with_the_agy_model_and_a_schema(self):
+        ask, calls = self.fake([("agy", self.CLEAN)])
+        with mock.patch.object(self.reader, "ask", ask):
+            self.assertEqual(proofread.blocking(self.STORY), [])
+        self.assertEqual([c["model"] for c in calls], ["gemini-4-neon-high"])
+        self.assertTrue(calls[0]["agy_only"])
+        self.assertEqual(calls[0]["schema"], proofread.SCHEMA)
+
+    def test_a_finding_from_agy_blocks(self):
+        said = '{"findings": [{"span": "უძილაურს", "problem": "x", "fix": "y"}]}'
+        ask, _ = self.fake([("agy", said)])
+        with mock.patch.object(self.reader, "ask", ask), mock.patch.object(proofread, "_attested", return_value=False):
+            self.assertEqual([f["span"] for f in proofread.blocking(self.STORY)], ["უძილაურს"])
+
+    def test_gemini_out_of_quota_falls_to_claude_inside_agy(self):
+        ask, calls = self.fake([self.reader.AgyUnavailable("quota"), ("agy", self.CLEAN)])
+        with mock.patch.object(self.reader, "ask", ask):
+            self.assertEqual(proofread.blocking(self.STORY), [])
+        self.assertEqual([c["model"] for c in calls], ["gemini-4-neon-high", "claude-sonnet-5-5-high"])
+
+    def test_no_agy_answer_holds_the_story_and_logs_why(self):
+        ask, calls = self.fake([self.reader.AgyUnavailable("a"), self.reader.AgyUnavailable("b")])
+        err = io.StringIO()
+        with mock.patch.object(self.reader, "ask", ask), contextlib.redirect_stderr(err):
+            with self.assertRaises(proofread.Unavailable) as cm:
+                proofread.blocking(self.STORY)
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(cm.exception.transient)
+        self.assertIn("proofread: HELD", err.getvalue())
+        self.assertIn("gemini-4-neon-high", err.getvalue())
+
+    def test_a_writer_answer_is_not_a_proofread(self):
+        """Whatever came back, if the last backend was not agy, the answer does not count."""
+        ask, _ = self.fake([("writer", self.CLEAN), ("writer", self.CLEAN)])
+        with mock.patch.object(self.reader, "ask", ask), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(proofread.Unavailable):
+                proofread.blocking(self.STORY)
+
+    def test_prose_or_a_cut_answer_is_not_a_verdict(self):
+        for bad in ("", "ტექსტი სუფთაა.", '{"findings": [{"span": ', '{"other": []}'):
+            ask, _ = self.fake([("agy", bad), ("agy", bad)])
+            with mock.patch.object(self.reader, "ask", ask), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(proofread.Unavailable, msg=repr(bad)):
+                    proofread.blocking(self.STORY)
+
+    def test_a_story_too_short_to_read_is_not_held(self):
+        with mock.patch.object(self.reader, "ask", side_effect=AssertionError("no call expected")):
+            self.assertEqual(proofread.blocking({"narration": "მოკლე.", "scenes": []}), [])
+
+    def test_reader_ask_agy_only_never_uses_the_writer(self):
+        with mock.patch.object(self.reader, "backend", return_value="agy"), \
+                mock.patch.object(self.reader, "_agy", return_value=""), \
+                mock.patch("tt_shorts.writer._call", side_effect=AssertionError("writer must not be called")):
+            with self.assertRaises(self.reader.AgyUnavailable):
+                self.reader.ask("x", model="gemini-4-neon-high", agy_only=True)
+            self.assertEqual(self.reader.last_backend(), "none")
+
+    def test_reader_ask_agy_only_with_no_agy_binary_raises(self):
+        with mock.patch.object(self.reader, "backend", return_value="writer"), \
+                mock.patch("tt_shorts.writer._call", side_effect=AssertionError("writer must not be called")):
+            with self.assertRaises(self.reader.AgyUnavailable):
+                self.reader.ask("x", agy_only=True)
+
+    def test_the_default_reader_model_exists_in_agy(self):
+        self.assertEqual(self.reader.DEFAULT_MODEL, "gemini-4-neon-high")
+
+    def test_the_agy_command_carries_the_model_and_the_schema(self):
+        seen = {}
+
+        def run(cmd, **kw):
+            seen["cmd"] = cmd
+            return mock.Mock(stdout='{"structured_output": {"findings": []}}\n')
+        with mock.patch.object(self.reader, "available", return_value=True), \
+                mock.patch.object(self.reader.subprocess, "run", run):
+            got = self.reader._agy("p", model="gemini-4-neon-high", json_out=True, schema=proofread.SCHEMA)
+        self.assertEqual(json.loads(got), {"findings": []})
+        self.assertEqual(seen["cmd"][seen["cmd"].index("--model") + 1], "gemini-4-neon-high")
+        self.assertIn("--json-schema", seen["cmd"])
+
+    def test_the_queue_treats_a_held_proofread_as_transient(self):
+        from tt_shorts import queue
+        self.assertEqual(queue.classify(proofread.Unavailable("no agy")), "transient")
+        self.assertEqual(queue.classify(ValueError("checks failed: K1")), "content")
+
+    def test_the_writer_no_longer_passes_its_own_model_to_the_proofread(self):
+        import pathlib
+        src = (pathlib.Path(__file__).resolve().parent.parent / "writer.py").read_text(encoding="utf-8")
+        self.assertIn("proofread.blocking(story)", src)
+        self.assertNotIn("proofread.blocking(story, model)", src)

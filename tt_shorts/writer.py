@@ -560,7 +560,9 @@ def write(cluster: dict, articles: list[str], model: str | None = None, repairs:
     # returns nothing, so the cost is one call per story and the failure mode is a held story, never a
     # wrong published one.
     if proofread.on():
-        said = proofread.blocking(story, model)
+        # NOT `model`: that is the writer's id, which agy does not know (audit 2026-12-15, P0-1). The proofread
+        # picks its own agy model and raises proofread.Unavailable when none answered: the story is held.
+        said = proofread.blocking(story)
         if said:
             raise ChecksFailed([f"proofread: „{f['span']}“ {f['problem']}"
                                 + (f" -> {f['fix']}" if f["fix"] else "") for f in said[:6]])

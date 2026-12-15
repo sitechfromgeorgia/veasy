@@ -253,6 +253,8 @@ def _claim():
 def classify(exc):
     """transient | config | layout | render | content: what the queue does next depends on it."""
     text = f"{type(exc).__name__}: {exc}"
+    if getattr(exc, "transient", False):  # e.g. proofread.Unavailable: no agy answered, try again later
+        return "transient"
     if isinstance(exc, (TimeoutError, socket.timeout, ConnectionError, urllib.error.URLError)):
         return "transient"
     if isinstance(exc, urllib.error.HTTPError) and (exc.code == 429 or exc.code >= 500):
