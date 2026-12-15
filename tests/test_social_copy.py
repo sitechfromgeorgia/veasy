@@ -1,10 +1,17 @@
 """Tests for brand-pack portability in tt_shorts/social_copy.py."""
+import importlib
 import json
+import os
 import pathlib
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
-from tt_shorts import brand, social_copy
+from tests.isolated_kaeasy import IsolatedKaeasy
+from tt_shorts import brand, quarantine, social_copy
+
+KAEASY_PLUGINS = "/root/.hermes/shared-plugins"
 
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -61,7 +68,7 @@ class SocialCopyBrandPortability(unittest.TestCase):
                 encoding="utf-8",
             )
             (plug_root / "kaeasy" / "lint.py").write_text(
-                "def check_text(t, mode='social'):\n    return []\n",
+                "def check_text(t, mode='social', strict=False):\n    return []\n",
                 encoding="utf-8",
             )
             social_copy._KAEASY_CACHE.clear()
@@ -69,6 +76,205 @@ class SocialCopyBrandPortability(unittest.TestCase):
             self.assertIn("BAR", fixed)
             self.assertIn("https://sitech.ge/x", fixed)
             self.assertEqual(findings, [])
+
+
+def fake_plugins(tmp, fix="return t, []", check="return []", strict=("dash",)):
+    """A temporary `kaeasy` package: fix_text and check_text bodies are given as source."""
+    root = pathlib.Path(tmp) / "plugins"
+    (root / "kaeasy").mkdir(parents=True)
+    (root / "kaeasy" / "__init__.py").write_text("", encoding="utf-8")
+    (root / "kaeasy" / "fix.py").write_text(f"def fix_text(t):\n    {fix}\n", encoding="utf-8")
+    (root / "kaeasy" / "lint.py").write_text(
+        "from dataclasses import dataclass, asdict\n"
+        "@dataclass\nclass F:\n    check: str\n    severity: str\n    message: str\n    snippet: str\n"
+        "    def as_dict(self):\n        return asdict(self)\n"
+        f"STRICT = {set(strict)!r}\n"
+        f"def check_text(t, mode='social', strict=False):\n    {check}\n", encoding="utf-8")
+    return str(root)
+
+
+class GuardFailsClosed(IsolatedKaeasy, unittest.TestCase):
+    """Nothing public without KAeasy (audit 2026-12-15, P0-3): a missing KAeasy, a crashed one and a strict
+    error that survives ka_fix all raise Blocked; only a clean text passes."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.isolate()
+
+    def tearDown(self):
+        self.restore()
+        self.tmp.cleanup()
+
+    def test_a_failed_import_raises_instead_of_passing(self):
+        empty = pathlib.Path(self.tmp.name) / "nothing"
+        empty.mkdir()
+        with self.assertRaises(social_copy.GateError) as cm:
+            social_copy.guard("ტექსტი", plugins_dir=str(empty))
+        self.assertIsInstance(cm.exception, social_copy.Blocked)
+        self.assertEqual(cm.exception.text, "ტექსტი")
+        self.assertTrue(cm.exception.reasons[0].startswith("gate_error: kaeasy import failed"))
+
+    def test_a_failed_import_is_retried_not_cached(self):
+        plug = pathlib.Path(self.tmp.name) / "late"
+        plug.mkdir()
+        with self.assertRaises(social_copy.GateError):
+            social_copy.guard("ტექსტი", plugins_dir=str(plug))
+        (plug / "kaeasy").mkdir()
+        importlib.invalidate_caches()
+        (plug / "kaeasy" / "__init__.py").write_text("", encoding="utf-8")
+        (plug / "kaeasy" / "fix.py").write_text("def fix_text(t):\n    return t, []\n", encoding="utf-8")
+        (plug / "kaeasy" / "lint.py").write_text("def check_text(t, mode='social', strict=False):\n    return []\n",
+                                                  encoding="utf-8")
+        self.assertEqual(social_copy.guard("ტექსტი", plugins_dir=str(plug)), ("ტექსტი", []))
+
+    def test_a_crashing_linter_is_a_gate_error(self):
+        plug = fake_plugins(self.tmp.name, check="raise RuntimeError('boom')")
+        with self.assertRaises(social_copy.GateError) as cm:
+            social_copy.guard("ტექსტი", plugins_dir=plug)
+        self.assertIn("kaeasy failed: RuntimeError", cm.exception.reasons[0])
+
+    def test_a_strict_error_that_survives_the_fix_blocks(self):
+        plug = fake_plugins(
+            self.tmp.name,
+            check="return [F('dash','error','m','a - b')] if strict else [F('dash','error','m','a - b')]")
+        with self.assertRaises(social_copy.Blocked) as cm:
+            social_copy.guard("ა - ბ", plugins_dir=plug, field="title")
+        b = cm.exception
+        self.assertEqual(b.field, "title")
+        self.assertEqual(b.findings[0]["check"], "dash")
+        self.assertEqual(b.reasons, ["dash: a - b"])
+        self.assertEqual(b.text, "ა - ბ")
+
+    def test_the_fixer_runs_first_and_a_repaired_text_passes(self):
+        plug = fake_plugins(self.tmp.name, fix="return t.replace('FOO', 'BAR'), ['x']",
+                            check="return [F('dash','error','m','x')] if 'FOO' in t else []")
+        self.assertEqual(social_copy.guard("ტესტი FOO", plugins_dir=plug), ("ტესტი BAR", []))
+
+    def test_warnings_are_returned_and_do_not_block(self):
+        plug = fake_plugins(self.tmp.name,
+                            check="return [] if strict else [F('learned_hint','warn','m','x')]")
+        fixed, findings = social_copy.guard("ტესტი", plugins_dir=plug)
+        self.assertEqual(fixed, "ტესტი")
+        self.assertEqual([f["check"] for f in findings], ["learned_hint"])
+
+    def test_a_non_strict_error_does_not_block(self):
+        plug = fake_plugins(self.tmp.name, check="return [] if strict else [F('no_space_after','error','m','x')]")
+        self.assertEqual(social_copy.guard("ტესტი", plugins_dir=plug)[0], "ტესტი")
+
+    def test_block_false_only_reports(self):
+        plug = fake_plugins(self.tmp.name, check="return [F('dash','error','m','x')]")
+        fixed, findings = social_copy.guard("ტესტი", plugins_dir=plug, block=False)
+        self.assertEqual(len(findings), 1)
+
+    def test_urls_are_masked_while_judged_and_restored(self):
+        plug = fake_plugins(self.tmp.name, check="return [F('dash','error','m','x')] if 'http' in t else []")
+        fixed, _ = social_copy.guard("ტესტი https://tbilisi.today/stories/1", plugins_dir=plug)
+        self.assertIn("https://tbilisi.today/stories/1", fixed)
+
+    def test_caption_raises_on_a_blocked_summary_and_names_the_field(self):
+        plug = fake_plugins(self.tmp.name, check="return [F('cyrillic','error','m','ФСБ')] if 'ФСБ' in t else []")
+        with mock.patch.object(social_copy.packs, "require_social",
+                               return_value=(brand.load("tbilisi-today"), {"kaeasy_plugins": plug})):
+            with self.assertRaises(social_copy.Blocked) as cm:
+                social_copy.caption("სათაური", "ფსბ (ФСБ) განაცხადა", "https://tbilisi.today/stories/1",
+                                    brand="tbilisi-today")
+            self.assertEqual(cm.exception.field, "summary")
+
+    def test_caption_judges_only_the_published_part_of_a_long_summary(self):
+        plug = fake_plugins(self.tmp.name, check="return [F('cyrillic','error','m','ФСБ')] if 'ФСБ' in t else []")
+        long_ok = "ეს არის სუფთა წინადადება. " * 10 + "ФСБ"
+        with mock.patch.object(social_copy.packs, "require_social",
+                               return_value=(brand.load("tbilisi-today"), {"kaeasy_plugins": plug})):
+            cap = social_copy.caption("სათაური", long_ok, "", summary_limit=100, brand="tbilisi-today")
+        self.assertNotIn("ФСБ", cap)
+
+    def test_a_lede_equal_to_the_title_is_dropped(self):
+        title = "სტრასბურგის სასამართლომ პასუხისმგებლობა რუსეთს დააკისრა"
+        plug = fake_plugins(self.tmp.name)
+        with mock.patch.object(social_copy.packs, "require_social",
+                               return_value=(brand.load("tbilisi-today"), {"kaeasy_plugins": plug})):
+            cap = social_copy.caption(title, title + ".", "https://tbilisi.today/stories/1", brand="tbilisi-today")
+            other = social_copy.caption(title, "სხვა წინადადება.", "https://tbilisi.today/stories/1",
+                                        brand="tbilisi-today")
+        self.assertEqual(cap.count("სასამართლომ"), 0)  # the headline is in capitals; a repeated lede would be here
+        self.assertIn("სხვა წინადადება.", other)
+
+    def test_a_leading_sentence_that_repeats_the_title_is_dropped_the_rest_kept(self):
+        t = "სტრასბურგის სასამართლომ პასუხისმგებლობა რუსეთს დააკისრა"
+        self.assertEqual(social_copy.without_title(t + ". მეორე წინადადება.", t), "მეორე წინადადება.")
+        self.assertEqual(social_copy.without_title(t + ".", t), "")
+        self.assertEqual(social_copy.without_title("სხვა. " + t + ".", t), "სხვა. " + t + ".")
+
+    def test_same_text(self):
+        self.assertTrue(social_copy.same_text("ა ბ გ.", "ა  ბ გ"))
+        self.assertTrue(social_copy.same_text("„ა ბ“", "ა ბ"))
+        self.assertFalse(social_copy.same_text("ა ბ გ", "ა ბ გ დ"))
+        self.assertFalse(social_copy.same_text("", ""))
+
+
+@unittest.skipUnless(pathlib.Path(KAEASY_PLUGINS, "kaeasy", "lint.py").is_file(), "kaeasy not installed")
+class GuardWithRealKaeasy(IsolatedKaeasy, unittest.TestCase):
+    """The same guard over the real KAeasy, on the verbatim errors of the audit's Appendix B."""
+
+    def setUp(self):
+        self.isolate()
+
+    def tearDown(self):
+        self.restore()
+
+    def test_a_clean_text_passes_and_cyrillic_blocks(self):
+        self.assertEqual(social_copy.guard("ახალი ამბავი.", plugins_dir=KAEASY_PLUGINS)[0], "ახალი ამბავი.")
+        with self.assertRaises(social_copy.Blocked) as cm:
+            social_copy.guard("(ФСБ) განაცხადა", plugins_dir=KAEASY_PLUGINS)
+        self.assertEqual({f["check"] for f in cm.exception.findings}, {"cyrillic"})
+        self.assertTrue(cm.exception.version and cm.exception.version[0].isdigit())
+
+    def test_the_dash_is_fixed_not_blocked(self):
+        fixed, _ = social_copy.guard("დაადგინა – საქართველომ გადაიხადოს", plugins_dir=KAEASY_PLUGINS)
+        self.assertNotIn("–", fixed)
+
+
+class QuarantineLedger(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = pathlib.Path(self.tmp.name) / "q.jsonl"
+        self._env = mock.patch.dict(os.environ, {"KAEASY_QUARANTINE_PATH": str(self.path)})
+        self._env.start()
+
+    def tearDown(self):
+        self._env.stop()
+        self.tmp.cleanup()
+
+    def test_default_path_is_overridable(self):
+        self.assertEqual(quarantine.path(), self.path)
+        with mock.patch.dict(os.environ):
+            os.environ.pop("KAEASY_QUARANTINE_PATH")
+            self.assertEqual(str(quarantine.path()), "/root/.hermes/shared-knowledge/kaeasy/quarantine.jsonl")
+
+    def test_one_json_line_with_the_agreed_fields(self):
+        b = social_copy.Blocked("ტექსტი ФСБ", [{"check": "cyrillic"}], ["cyrillic: ФСБ"], "0.7.2+db1bf6d", "summary")
+        self.assertTrue(quarantine.hold(b, "fb_news", 48078, "facebook"))
+        rec = json.loads(self.path.read_text(encoding="utf-8").splitlines()[0])
+        self.assertEqual(sorted(rec), ["kaeasy_version", "path", "reasons", "ref", "surface", "text", "ts"])
+        self.assertEqual((rec["path"], rec["ref"], rec["surface"]), ("fb_news", "48078", "facebook"))
+        self.assertEqual(rec["reasons"], ["cyrillic: ФСБ"])
+        self.assertEqual(rec["kaeasy_version"], "0.7.2+db1bf6d")
+
+    def test_the_same_item_is_not_written_twice(self):
+        self.assertTrue(quarantine.record("tg_news", 1, "telegram", "ტექსტი", ["x"]))
+        self.assertFalse(quarantine.record("tg_news", 1, "telegram", "ტექსტი", ["x"]))
+        self.assertTrue(quarantine.record("tg_news", 1, "telegram", "სხვა ტექსტი", ["x"]))
+        self.assertTrue(quarantine.record("tg_news", 2, "telegram", "ტექსტი", ["x"]))
+        self.assertEqual(len(self.path.read_text(encoding="utf-8").splitlines()), 3)
+
+    def test_the_version_is_read_from_a_kaeasy_folder(self):
+        d = pathlib.Path(self.tmp.name) / "kaeasy"
+        (d / ".git" / "refs" / "heads").mkdir(parents=True)
+        (d / "plugin.yaml").write_text("name: kaeasy\nversion: 0.7.2\n", encoding="utf-8")
+        (d / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+        (d / ".git" / "refs" / "heads" / "main").write_text("db1bf6d" + "0" * 33 + "\n", encoding="utf-8")
+        self.assertEqual(quarantine.kaeasy_version(str(d / "lint.py")), "0.7.2+db1bf6d")
+        self.assertIsNone(quarantine.kaeasy_version(None))
 
 
 if __name__ == "__main__":

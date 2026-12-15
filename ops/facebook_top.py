@@ -28,7 +28,7 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from tt_shorts import brand as packs, corpus, facebook, meta, queue, reel_cover, social_copy, store  # noqa: E402
+from tt_shorts import brand as packs, corpus, facebook, meta, queue, quarantine, reel_cover, social_copy, store  # noqa: E402
 
 RECEIPTS = store.home() / "logs" / "fb-video-receipts.jsonl"
 BATCH = 6              # posts per run
@@ -182,6 +182,20 @@ def caption_for(job: dict, pack: dict) -> str:
                                kind="video", category=category, summary_limit=240, brand=pack)
 
 
+def hold_job(job: dict, blocked, pack: dict) -> dict | None:
+    """The job's caption was refused by KAeasy (or KAeasy could not be asked): quarantine it, send nothing.
+
+    Returns the receipt record the first time, None when this exact text is already quarantined, so a job
+    that stays in the queue's done list is not logged again every run."""
+    new = quarantine.hold(blocked, "facebook_top", job.get("ref") or job.get("id"), "facebook")
+    reason = "; ".join(blocked.reasons[:3])
+    print(f"facebook: HELD job {job.get('id')} ref {job.get('ref')}: {reason}", file=sys.stderr)
+    if not new:
+        return None
+    return {"job": job.get("id"), "cid": job.get("ref"), "brand": pack["name"], "ok": False, "action": "held",
+            "field": blocked.field, "reasons": blocked.reasons[:6]}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--brand", default=packs.DEFAULT, help="brand pack name")
@@ -238,10 +252,22 @@ def main() -> int:
 
     covers_dir = store.home() / "cache" / "covers"
     results = []
-    for index, (_prio, job, file) in enumerate(todo[:budget]):
+    ready = []
+    # KAeasy gates every caption before anything is sent (audit 2026-12-15, P0-3). A held caption is
+    # quarantined and does NOT use up one of this run's posts: the next candidate takes its place.
+    for _prio, job, file in todo:
+        if len(ready) >= budget:
+            break
+        try:
+            ready.append((job, file, caption_for(job, pack)))
+        except social_copy.Blocked as b:
+            rec = hold_job(job, b, pack)
+            if rec:
+                receipt(rec)
+                results.append(rec)
+    for index, (job, file, caption) in enumerate(ready):
         if index and a.pause:
             time.sleep(a.pause)
-        caption = caption_for(job, pack)
         cid = job.get("ref")
         try:
             story_obj = json.loads(pathlib.Path(job["story"]).read_text(encoding="utf-8"))

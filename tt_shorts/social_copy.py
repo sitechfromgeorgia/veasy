@@ -68,6 +68,23 @@ def hashtags(category_ka: str | None = None, extra: list[str] | None = None,
     return tags[:HASHTAG_LIMIT]
 
 
+def same_text(a: str, b: str) -> bool:
+    """Equal apart from case, spacing and the punctuation at the ends: a lede that only repeats the title."""
+    def norm(t: str) -> str:
+        return re.sub(r"[\s\W_]+", " ", clean(t), flags=re.UNICODE).strip().casefold()
+    return bool(norm(a)) and norm(a) == norm(b)
+
+
+def without_title(summary: str, title: str) -> str:
+    """The summary minus a first sentence that only repeats the title (fb_news 48025 and 47924 posted the
+    headline twice). Equal to the title: "". Title plus more: the more."""
+    s = clean(summary)
+    parts = re.split(r"(?<=[.!?])\s+", s, maxsplit=1)
+    if parts and same_text(parts[0], title):
+        return parts[1] if len(parts) > 1 else ""
+    return s
+
+
 def _summary_line(summary: str, limit: int) -> str:
     s = clean(summary)
     if not s:
@@ -103,12 +120,36 @@ def first_sentences(text: str, limit: int = 300) -> str:
     return (s[:space] if space > 40 else s[:limit]).rstrip(",;:") + "…"
 
 
+DEFAULT_PLUGINS = "/root/.hermes/shared-plugins"
+
+
+class Blocked(Exception):
+    """A text must not go public: KAeasy found strict errors that `ka_fix` could not repair, or KAeasy could
+    not be asked at all (`GateError`). The caller holds the post, quarantines it (`tt_shorts.quarantine.hold`)
+    and moves on. `text` is the text after ka_fix, `findings` the blocking findings as dicts, `reasons` one
+    short string each, `version` the KAeasy that judged it, `field` the part of a caption (title, summary)."""
+
+    def __init__(self, text: str, findings: list, reasons: list, version: str | None = None,
+                 field: str | None = None):
+        super().__init__("blocked by KAeasy" + (f" ({field})" if field else "") + ": " + "; ".join(reasons[:4]))
+        self.text, self.findings, self.reasons, self.version, self.field = text, findings, reasons, version, field
+
+
+class GateError(Blocked):
+    """KAeasy did not import or did not run. Fail-closed: until 2026-12-15 this silently passed the text
+    (audit P0-3). It is a Blocked, so every caller that holds on Blocked holds on this too."""
+
+    def __init__(self, text: str, why: str, field: str | None = None):
+        super().__init__(text, [], [f"gate_error: {why}"], None, field)
+
+
 def _kaeasy_mods(plugins_dir: str | None):
+    """(kaeasy.fix, kaeasy.lint), or GateError. A failure is not cached: the next call tries again."""
     parent = os.environ.get("KAEASY_DIR")
     if parent:
         p = os.path.dirname(os.path.abspath(parent))
     else:
-        p = plugins_dir or ""
+        p = plugins_dir or DEFAULT_PLUGINS
     if p in _KAEASY_CACHE:
         return _KAEASY_CACHE[p]
     if p and p not in sys.path:
@@ -116,35 +157,60 @@ def _kaeasy_mods(plugins_dir: str | None):
     try:
         from kaeasy import fix as ka_fix_mod
         from kaeasy import lint as ka_lint_mod
-        mods = (ka_fix_mod, ka_lint_mod)
-    except Exception:  # noqa: BLE001 - degrades to a no-op when optional plugin is absent
-        mods = (None, None)
-    _KAEASY_CACHE[p] = mods
-    return mods
+    except Exception as e:  # noqa: BLE001 - any import failure means the gate cannot run
+        raise GateError("", f"kaeasy import failed from {p!r}: {type(e).__name__}: {str(e)[:160]}") from e
+    _KAEASY_CACHE[p] = (ka_fix_mod, ka_lint_mod)
+    return _KAEASY_CACHE[p]
 
 
-def guard(text: str, mode: str = "social", *, plugins_dir: str | None = None,
-          brand=None) -> tuple[str, list]:
-    """Run optional kaeasy mechanical fixer and linter over published copy."""
+def _as_dict(f) -> dict:
+    return f.as_dict() if hasattr(f, "as_dict") else dict(f)
+
+
+def guard(text: str, mode: str = "social", *, plugins_dir: str | None = None, brand=None,
+          block: bool = True, field: str | None = None) -> tuple[str, list]:
+    """KAeasy's mechanical fixer, then its strict linter, over copy that is about to be public.
+
+    Returns (fixed text, findings): every finding of the full lint as a dict, blocking or not.
+    Raises Blocked when a strict finding of severity error remains after the fix (`block=False` only
+    reports), and GateError (a Blocked) when KAeasy cannot be imported or fails: nothing goes public
+    unchecked. URLs are masked while the text is judged and restored after.
+    """
     if not text:
         return text, []
     if plugins_dir is None and brand is not None:
         _, soc = packs.require_social(brand)
         plugins_dir = soc.get("kaeasy_plugins")
-    ka_fix_mod, ka_lint_mod = _kaeasy_mods(plugins_dir)
-    masked, urls = text, []
+    try:
+        ka_fix_mod, ka_lint_mod = _kaeasy_mods(plugins_dir)
+    except GateError as e:
+        e.text, e.field = text, field
+        raise
+    urls: list[str] = []
 
     def _stash(match):
         urls.append(match.group(0))
         return f" ‹URL{len(urls) - 1}› "
 
+    def _restore(t: str) -> str:
+        for i, url in enumerate(urls):
+            t = t.replace(f"‹URL{i}›", url)
+        return t
+
     masked = re.sub(r"https?://\S+", _stash, text)
-    if ka_fix_mod is not None:
+    try:
         masked, _changes = ka_fix_mod.fix_text(masked)
-    findings = ka_lint_mod.check_text(masked, mode=mode) if ka_lint_mod is not None else []
-    for i, url in enumerate(urls):
-        masked = masked.replace(f"‹URL{i}›", url)
-    return masked, findings
+        strict = [_as_dict(f) for f in ka_lint_mod.check_text(masked, mode=mode, strict=True)]
+        findings = [_as_dict(f) for f in ka_lint_mod.check_text(masked, mode=mode)]
+    except Exception as e:  # noqa: BLE001 - a linter that crashed has not cleared this text
+        raise GateError(text, f"kaeasy failed: {type(e).__name__}: {str(e)[:160]}", field) from e
+    fixed = _restore(masked)
+    bad = [f for f in strict if f.get("severity") == "error"]
+    if bad and block:
+        from tt_shorts import quarantine
+        raise Blocked(fixed, bad, [f"{f.get('check')}: {f.get('snippet')}" for f in bad],
+                      quarantine.kaeasy_version(getattr(ka_lint_mod, "__file__", None)), field)
+    return fixed, findings
 
 
 def caption(title: str, summary: str = "", link: str = "", *, kind: str = "photo",
@@ -158,15 +224,17 @@ def caption(title: str, summary: str = "", link: str = "", *, kind: str = "photo
     plugins_dir = soc.get("kaeasy_plugins")
     cat_label = category_ka or (b["categories"].get(category) if category else None)
 
-    title, _f1 = guard(title, plugins_dir=plugins_dir)
-    summary, _f2 = guard(summary, plugins_dir=plugins_dir)
+    # Guard what will be published, and raise Blocked if KAeasy objects. The lede is cut BEFORE it is
+    # judged: a defect in the tail of a long narration that never reaches the post must not hold it.
+    title, _f1 = guard(title, plugins_dir=plugins_dir, field="title")
+    lede = _summary_line(without_title(summary, title), summary_limit)
+    lede, _f2 = guard(lede, plugins_dir=plugins_dir, field="summary")
     emoji = _BADGE_EMOJI.get(kind, "📰")
     badge = f"{emoji} {'ვიდეო' if kind == 'video' else kicker}"
     if cat_label:
         badge += f" · {cat_label}"
 
     blocks = [badge, headline(title)]
-    lede = _summary_line(summary, summary_limit)
     if lede:
         blocks.append(lede)
     if link:

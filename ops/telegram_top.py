@@ -12,7 +12,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from tt_shorts import queue, telegram  # noqa: E402
+from tt_shorts import quarantine, queue, social_copy, telegram  # noqa: E402
 
 MARK = ROOT / "data" / "telegram-posted.json"
 # Owner, 2026-11-17: "ტელეგრამზეც 15-20 რილსი გააკეთე ჯამში ჯობს, არ აკეთო მეტი". Twenty is the
@@ -67,6 +67,7 @@ def main() -> int:
         done.append((job.get("priority") or 0, job, file))
     done.sort(key=lambda x: -x[0])
     sent = 0
+    held = 0
     for _, job, file in done:
         if count >= LIMIT:
             break
@@ -83,6 +84,16 @@ def main() -> int:
             # An embargoed piece never reaches the channel: the owner publishes it himself or not at all.
             continue
         link = f"https://tbilisi.today/stories/{job.get('ref')}"
+        # Nothing goes to the channel unchecked (audit 2026-12-15, P0-3): KAeasy fixes the title and refuses a
+        # strict error that remains. A held job is quarantined, not sent, and does not use up the daily limit.
+        try:
+            title, _findings = social_copy.guard(title, field="title")
+        except social_copy.Blocked as b:
+            new = quarantine.hold(b, "telegram_top", job.get("ref") or job["id"], "telegram")
+            print(f"telegram: HELD job {job['id']} ref {job.get('ref')}: {'; '.join(b.reasons[:3])}"
+                  + ("" if new else " (already quarantined)"), file=sys.stderr)
+            held += 1
+            continue
         caption = f"{title}\n\n{link}"
         buttons = [[{"text": "სრულად წაკითხვა", "url": link}],
                    [{"text": "tbilisi.today", "url": "https://tbilisi.today"}]]
@@ -109,7 +120,7 @@ def main() -> int:
                                             "day": today, "count": count}), encoding="utf-8")
         except Exception as e:
             print(f"telegram: {type(e).__name__}: {e}")
-    print(f"telegram: {sent} posted")
+    print(f"telegram: {sent} posted" + (f", {held} held by KAeasy" if held else ""))
     return 0
 
 
