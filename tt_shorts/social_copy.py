@@ -167,14 +167,27 @@ def _as_dict(f) -> dict:
     return f.as_dict() if hasattr(f, "as_dict") else dict(f)
 
 
+def _count(outcome: str, channel: str | None, reasons: list | None = None) -> None:
+    """Tell KAeasy's statistics what the gate decided. A counter must never break a gate: every failure
+    here is swallowed, and an older KAeasy without `stats` simply counts nothing."""
+    try:
+        from kaeasy import stats as ka_stats
+        ka_stats.record_gate(outcome, channel, reasons)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def guard(text: str, mode: str = "social", *, plugins_dir: str | None = None, brand=None,
-          block: bool = True, field: str | None = None) -> tuple[str, list]:
+          block: bool = True, field: str | None = None, channel: str | None = None) -> tuple[str, list]:
     """KAeasy's mechanical fixer, then its strict linter, over copy that is about to be public.
 
     Returns (fixed text, findings): every finding of the full lint as a dict, blocking or not.
     Raises Blocked when a strict finding of severity error remains after the fix (`block=False` only
     reports), and GateError (a Blocked) when KAeasy cannot be imported or fails: nothing goes public
     unchecked. URLs are masked while the text is judged and restored after.
+
+    Every decision is counted per channel (`channel`, else the name of the running script) for KAeasy's weekly
+    statistics: passed, fixed by `ka_fix`, held, or held because KAeasy could not run.
     """
     if not text:
         return text, []
@@ -185,6 +198,7 @@ def guard(text: str, mode: str = "social", *, plugins_dir: str | None = None, br
         ka_fix_mod, ka_lint_mod = _kaeasy_mods(plugins_dir)
     except GateError as e:
         e.text, e.field = text, field
+        _count("error", channel, e.reasons)
         raise
     urls: list[str] = []
 
@@ -198,18 +212,22 @@ def guard(text: str, mode: str = "social", *, plugins_dir: str | None = None, br
         return t
 
     masked = re.sub(r"https?://\S+", _stash, text)
+    before_fix = masked
     try:
         masked, _changes = ka_fix_mod.fix_text(masked)
         strict = [_as_dict(f) for f in ka_lint_mod.check_text(masked, mode=mode, strict=True)]
         findings = [_as_dict(f) for f in ka_lint_mod.check_text(masked, mode=mode)]
     except Exception as e:  # noqa: BLE001 - a linter that crashed has not cleared this text
+        _count("error", channel, [f"gate_error: {type(e).__name__}"])
         raise GateError(text, f"kaeasy failed: {type(e).__name__}: {str(e)[:160]}", field) from e
     fixed = _restore(masked)
     bad = [f for f in strict if f.get("severity") == "error"]
     if bad and block:
         from tt_shorts import quarantine
+        _count("held", channel, [str(f.get("check") or "unknown") for f in bad])
         raise Blocked(fixed, bad, [f"{f.get('check')}: {f.get('snippet')}" for f in bad],
                       quarantine.kaeasy_version(getattr(ka_lint_mod, "__file__", None)), field)
+    _count("fixed" if masked != before_fix else "pass", channel)
     return fixed, findings
 
 

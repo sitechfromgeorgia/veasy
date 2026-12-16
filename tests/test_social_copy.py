@@ -285,3 +285,51 @@ class QuarantineLedger(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GuardCountsItsDecisions(IsolatedKaeasy, unittest.TestCase):
+    """Every guard decision reaches KAeasy's statistics (when that KAeasy has them), and a counter that fails
+    can never change a decision."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.isolate()
+
+    def tearDown(self):
+        self.restore()
+        self.tmp.cleanup()
+
+    def plugins(self, fix="return t, []", check="return []", stats="calls = []\ndef record_gate(o, c=None, r=None):\n    calls.append((o, c, r))\n    return True\n"):
+        root = fake_plugins(self.tmp.name, fix=fix, check=check)
+        if stats is not None:
+            (pathlib.Path(root) / "kaeasy" / "stats.py").write_text(stats, encoding="utf-8")
+        return root
+
+    def calls(self):
+        import kaeasy.stats
+        return kaeasy.stats.calls
+
+    def test_pass_fixed_and_held_are_counted_with_the_channel(self):
+        plug = self.plugins(fix="return t.replace('x', 'y'), [1]",
+                            check="return [F('dash','error','m','a')] if '-' in t else []")
+        social_copy.guard("ტექსტი", plugins_dir=plug, channel="telegram")
+        social_copy.guard("xტექსტი", plugins_dir=plug, channel="telegram")
+        with self.assertRaises(social_copy.Blocked):
+            social_copy.guard("ტექ-სტი", plugins_dir=plug, channel="facebook")
+        self.assertEqual([c[:2] for c in self.calls()],
+                         [("pass", "telegram"), ("fixed", "telegram"), ("held", "facebook")])
+        self.assertEqual(self.calls()[2][2], ["dash"])
+
+    def test_a_gate_error_is_counted_as_error(self):
+        plug = self.plugins(check="raise RuntimeError('boom')")
+        with self.assertRaises(social_copy.GateError):
+            social_copy.guard("ტექსტი", plugins_dir=plug, channel="site_thread")
+        self.assertEqual(self.calls()[0][:2], ("error", "site_thread"))
+
+    def test_a_kaeasy_without_statistics_still_gates(self):
+        plug = self.plugins(stats=None)
+        self.assertEqual(social_copy.guard("ტექსტი", plugins_dir=plug), ("ტექსტი", []))
+
+    def test_a_counter_that_raises_never_changes_the_decision(self):
+        plug = self.plugins(stats="def record_gate(o, c=None, r=None):\n    raise OSError('disk full')\n")
+        self.assertEqual(social_copy.guard("ტექსტი", plugins_dir=plug), ("ტექსტი", []))
