@@ -1,5 +1,6 @@
 """The idea step (tt_shorts/concept.py): the ladder's data, the filters in order, code's choice, the writer's link, and
 that the news program never meets any of it."""
+import contextlib
 import json
 import os
 import pathlib
@@ -268,8 +269,11 @@ class StoryProblems(unittest.TestCase):
 
 
 class Provider(unittest.TestCase):
-    def sent(self, env):
+    def sent(self, env, keys=None):
+        """One writer call against a fake server. The free-key readers also look in /root/.secrets, so a test
+        that wants a given route must pin them, or this host's files decide the route."""
         seen = {}
+        keys = {"_groq_key": "", "_opencode_key": "", "_nvidia_key": "", **(keys or {})}
 
         class Answer:
             def __enter__(self):
@@ -286,11 +290,20 @@ class Provider(unittest.TestCase):
                         agent=req.get_header("User-agent"))
             return Answer()
         clean = {k: v for k, v in os.environ.items() if not k.startswith(("SHORTS_WRITER", "OPENROUTER"))}
-        with mock.patch.dict(os.environ, {**clean, **env}, clear=True), mock.patch("urllib.request.urlopen", opened):
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.dict(os.environ, {**clean, **env}, clear=True))
+            stack.enter_context(mock.patch("urllib.request.urlopen", opened))
+            for name, value in keys.items():
+                stack.enter_context(mock.patch.object(writer, name, return_value=value))
             self.assertEqual(writer._call("p", "m"), "ok")
         return seen
 
-    def test_the_default_is_exactly_what_it_was(self):
+    def test_a_free_groq_key_goes_first(self):
+        s = self.sent({"OPENROUTER_API_KEY": "k"}, keys={"_groq_key": "g"})
+        self.assertEqual(s["url"], writer.GROQ_ENDPOINT)
+        self.assertEqual(s["auth"], "Bearer g")
+
+    def test_openrouter_is_the_last_resort_when_no_free_key_exists(self):
         s = self.sent({"OPENROUTER_API_KEY": "k"})
         self.assertEqual(s["url"], "https://openrouter.ai/api/v1/chat/completions")
         # On OpenRouter the model's private reasoning is billed against max_tokens, so the budget widens to
