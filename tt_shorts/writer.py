@@ -331,6 +331,7 @@ def _object(text: str, keys: tuple = ()) -> dict:
 
 
 STORY_KEYS = ("narration", "scenes")
+PROOFREAD_REPAIRS = int(os.environ.get("TT_PROOFREAD_REPAIRS", "1"))  # passes spent on a word the reader refused
 
 
 def _empty_problems(story: dict) -> list[str]:
@@ -633,13 +634,10 @@ def write(cluster: dict, articles: list[str], model: str | None = None, repairs:
     problems = checks_of(story, articles, cluster)
     if not normalise.anchors_ok(story):
         problems.append("K13: every scene \"at\" must be the exact first words of its part of the narration, in order")
-    for _ in range(repairs):
-        if not problems:
-            break
-        if on_problems:
-            on_problems(list(problems))
+    def repair(found):
+        """One repair pass: the model answers again, told what was refused; code's passes run on the new answer."""
         fix = (f"{prompt_of(cluster, articles, avoid)}\n\nწინა პასუხი უარყოფილია ამ შეცდომებით:\n- "
-               + "\n- ".join(problems[:12])
+               + "\n- ".join(found[:12])
                + "\n\nგანსაკუთრებით: არ დატოვო არც ერთი რიცხვი, რომელიც სტატიაში არ არის; "
                + "თუ timeline სცენას სტატიაში ზუსტი დრო არ აქვს, წაშალე ის და მისი ტექსტი narration-იდანაც მოხსენი. "
                # The model reaches for an em dash by habit; the checker bans it and the repair kept
@@ -647,25 +645,36 @@ def write(cluster: dict, articles: list[str], model: str | None = None, repairs:
                + "არასდროს გამოიყენო გრძელი ან საშუალო ტირე (—, –), არც სათაურში და არც ტექსტში: "
                + "დაწერე მძიმე, ორწერტილი ან დეფისი. "
                + "სცენის items-ის თითოეული ელემენტი მაქსიმუმ 40 სიმბოლოა.\n"
-               + _still_hint(problems)
+               + _still_hint(found)
                + "დააბრუნე სრული გასწორებული JSON მხოლოდ.")
         try:
-            story = _story(_call(fix, model))
+            fixed = _story(_call(fix, model))
         except ValueError:  # the repair came back as prose or cut-off JSON: one strict ask, like the first pass
-            story = _story(_call(fix + "\n\nდააბრუნე მხოლოდ JSON ობიექტი, ყოველგვარი ტექსტის გარეშე.", model))
-        story.pop("sources", None)
-        story.pop("date", None)
-        story.pop("director", None)
-        _drop_owned(story)
-        story.setdefault("category", cluster.get("category", "general"))
-        _fix_dates(story, cluster)
-        _wrap_hook(story)
-        _spell_clock(story)
-        _drop_unsourced_numbers(story, articles)
-        story = normalise.normalise(story, articles, ctx).story
-        problems = checks_of(story, articles, cluster)
-        if not normalise.anchors_ok(story):
-            problems.append("K13: every scene \"at\" must be the exact first words of its part of the narration, in order")
+            fixed = _story(_call(fix + "\n\nდააბრუნე მხოლოდ JSON ობიექტი, ყოველგვარი ტექსტის გარეშე.", model))
+        fixed.pop("sources", None)
+        fixed.pop("date", None)
+        fixed.pop("director", None)
+        _drop_owned(fixed)
+        fixed.setdefault("category", cluster.get("category", "general"))
+        _fix_dates(fixed, cluster)
+        _wrap_hook(fixed)
+        _spell_clock(fixed)
+        _drop_unsourced_numbers(fixed, articles)
+        return normalise.normalise(fixed, articles, ctx).story
+
+    def judge(candidate):
+        found = checks_of(candidate, articles, cluster)
+        if not normalise.anchors_ok(candidate):
+            found.append("K13: every scene \"at\" must be the exact first words of its part of the narration, in order")
+        return found
+
+    for _ in range(repairs):
+        if not problems:
+            break
+        if on_problems:
+            on_problems(list(problems))
+        story = repair(problems)
+        problems = judge(story)
     if not normalise.anchors_ok(story):
         # Last chance before failing: the repair above may itself have deleted or rewritten a scene.
         story = normalise.normalise(story, articles, ctx).story
@@ -696,6 +705,21 @@ def write(cluster: dict, articles: list[str], model: str | None = None, repairs:
         # NOT `model`: that is the writer's id, which agy does not know (audit 2026-12-15, P0-1). The proofread
         # picks its own agy model and raises proofread.Unavailable when none answered: the story is held.
         said = proofread.blocking(story)
+        if said and PROOFREAD_REPAIRS:
+            # proofread.py's own design: a story with a blocking finding is repaired once and read again. The words
+            # the reader named go back as the problems; the new answer must pass every rule and the reader again.
+            named = [f"proofread: „{f['span']}“ {f['problem']}" + (f" -> {f['fix']}" if f["fix"] else "") for f in said[:6]]
+            if on_problems:
+                on_problems(list(named))
+            for _ in range(PROOFREAD_REPAIRS):
+                retry = repair(named)
+                if judge(retry):
+                    break  # the repair broke a rule the first answer kept: this one is not better
+                again = proofread.blocking(retry)
+                story, said = retry, again
+                if not again:
+                    break
+                named = [f"proofread: „{f['span']}“ {f['problem']}" + (f" -> {f['fix']}" if f["fix"] else "") for f in again[:6]]
         if said:
             raise ChecksFailed([f"proofread: „{f['span']}“ {f['problem']}"
                                 + (f" -> {f['fix']}" if f["fix"] else "") for f in said[:6]])

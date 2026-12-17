@@ -92,6 +92,57 @@ class StillHint(unittest.TestCase):
         self.assertNotIn("მოძრაობის წესი", calls[0])
 
 
+class ProofreadRepair(unittest.TestCase):
+    """A word the reader refused goes back to the writer once (proofread.py's design), then the reader reads again."""
+    FOUND = [{"span": "ეროში", "problem": "ასეთი სიტყვა არ არსებობს", "fix": ""}]
+
+    def run_write(self, blocking, checks=None):
+        calls = []
+        good = json.dumps(STORY, ensure_ascii=False)
+
+        def call(prompt, model, *a, **k):
+            calls.append(prompt)
+            return good
+        with mock.patch.object(writer, "_call", call), mock.patch.object(writer, "_edit", return_value=None), \
+                mock.patch.object(writer.proofread, "blocking", side_effect=blocking), \
+                mock.patch.dict(os.environ, {"TT_PROOFREAD": "1"}):
+            try:
+                story = writer.write({"id": 1, "category": "general"}, ["ხიდი გაიხსნა."],
+                                     run_checks=checks or (lambda s, a, c: []))
+            except writer.ChecksFailed as e:
+                return None, calls, e
+        return story, calls, None
+
+    def test_a_refused_word_is_repaired_once_and_the_story_passes_when_the_reader_is_satisfied(self):
+        story, calls, err = self.run_write([self.FOUND, []])
+        self.assertIsNone(err)
+        repairs = [c for c in calls if "წინა პასუხი უარყოფილია" in c]  # (the illustrator's drawing call is also a call)
+        self.assertEqual(len(repairs), 1)  # one repair, and it names the word
+        self.assertIn("„ეროში“", repairs[0])
+
+    def test_a_word_the_reader_still_refuses_fails_the_story_after_one_repair(self):
+        story, calls, err = self.run_write([self.FOUND, self.FOUND, self.FOUND])
+        self.assertIsNone(story)
+        self.assertIn("proofread: „ეროში“", err.problems[0])
+        self.assertEqual(len([c for c in calls if "წინა პასუხი უარყოფილია" in c]), 1)  # PROOFREAD_REPAIRS is 1
+
+    def test_a_repair_that_breaks_a_rule_is_not_trusted(self):
+        checks = iter([[], ["K14: quote"]])
+        story, calls, err = self.run_write([self.FOUND], checks=lambda s, a, c: next(checks))
+        self.assertIsNone(story)
+        self.assertIn("proofread", err.problems[0])
+
+    def test_an_unavailable_reader_still_holds_the_story(self):
+        with self.assertRaises(writer.proofread.Unavailable):
+            self.run_write(writer.proofread.Unavailable("no agy answered"))
+
+    def test_the_repair_can_be_switched_off(self):
+        with mock.patch.object(writer, "PROOFREAD_REPAIRS", 0):
+            story, calls, err = self.run_write([self.FOUND])
+        self.assertIsNone(story)
+        self.assertEqual(len([c for c in calls if "წინა პასუხი უარყოფილია" in c]), 0)
+
+
 class FamilyStyles(unittest.TestCase):
     def story(self, category, style):
         return {"category": category, "narration": "დანაშაულის სტატისტიკა გაიზარდა 12 პროცენტით ბოლო წელს.",
