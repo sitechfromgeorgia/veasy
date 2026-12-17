@@ -25,7 +25,8 @@ def bot_token() -> str:
     return os.environ.get("TELEGRAM_BOT_TOKEN", "")
 
 
-def send_video(path, caption: str, chat: str | None = None, token: str | None = None, buttons=None) -> int:
+def send_video(path, caption: str, chat: str | None = None, token: str | None = None, buttons=None,
+               reply_to: int | None = None) -> int:
     token = token or bot_token()
     chat = chat or os.environ.get("SHORTS_TELEGRAM_CHANNEL") or DEFAULT_CHANNEL
     path = pathlib.Path(path)
@@ -36,6 +37,11 @@ def send_video(path, caption: str, chat: str | None = None, token: str | None = 
     fields = [("chat_id", chat), ("caption", caption[:1000]), ("supports_streaming", "true")]
     if buttons:
         fields.append(("reply_markup", json.dumps({"inline_keyboard": buttons}, ensure_ascii=False)))
+    if reply_to:
+        # 2026-12-17: the video answers the news card the channel already carries for the same story (same chat), so
+        # the feed shows one story with its video attached instead of the same headline twice. A card deleted in the
+        # meantime must not cost the video: it then goes out as a normal post.
+        fields.append(("reply_parameters", json.dumps({"message_id": int(reply_to), "allow_sending_without_reply": True})))
     for name, value in fields:
         parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
     parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="video"; filename="{path.name}"\r\n'

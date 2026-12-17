@@ -74,10 +74,11 @@ export TT_QUEUE_PARALLEL=1
 # half hour, which is the single biggest consumer of the writer seat. One worker and one story per
 # wave is a quarter of that, and the posting lane is capped at three a day besides.
 # 2026-12-17: the tick used to try two jobs, oldest first, and throw the answer away. 109 of 139 jobs since 12-15 never
-# ran and nobody could see why. Now: up to 10 attempts, stop after 3 videos passed (the day posts 15-20), start no new job
-# after 60 minutes (the unit's limit is 90), newest first, and anything queued over 18 h is retired as stale. The run's
+# ran and nobody could see why. Now: up to 6 attempts, stop after 1 video passed (economy mode stays: one per 2 h tick is
+# about 12 a day, the level of 12-11..14 before the breakage), start no new job after 45 minutes (the unit's limit is
+# 90), newest first, and anything queued over 18 h is retired as stale. The run's
 # JSON and stderr are kept; tick_line turns them into one line.
-.venv/bin/python -m tt_shorts.engine queue run --max 10 --target-done 3 --budget-min 60 \
+.venv/bin/python -m tt_shorts.engine queue run --max 6 --target-done 1 --budget-min 45 \
   > "$RUN_JSON" 2>data/logs/tick-queue.err
 wait
 TG_OUT=$(.venv/bin/python -m ops.telegram_top 2>&1 | tail -2)

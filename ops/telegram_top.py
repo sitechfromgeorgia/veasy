@@ -32,11 +32,17 @@ def main() -> int:
         state["messages"] = {}  # survives midnight: an id is posted once, ever
     # One shared ledger across the two lanes: the news cards (tg_news.py) and the video lane
     # used to post the same cluster twice (audit 2026-11-04: 25515/25527/25534).
-    news_clusters: set[int] = set()
+    # 2026-12-17: the news lane now carries every story the site shows, so skipping its clusters stopped every video
+    # (149457 posted to Facebook and was skipped here). A video whose story already has a card now answers that card
+    # (reply_parameters, same channel): one story, its video attached. TG_VIDEO_REPLY=0 restores the old skip.
+    news_msgs: dict[int, int] = {}
     try:
-        news_clusters = {int(k) for k in (json.loads(TG_NEWS_STATE.read_text(encoding="utf-8")).get("posted") or {})}
+        for k, v in (json.loads(TG_NEWS_STATE.read_text(encoding="utf-8")).get("posted") or {}).items():
+            news_msgs[int(k)] = int((v or {}).get("msg") or 0) if isinstance(v, dict) else 0
     except Exception:
         pass
+    news_clusters: set[int] = set(news_msgs)
+    reply_mode = os.environ.get("TG_VIDEO_REPLY", "1") != "0"
     count = state.get("count", 0) if state.get("day") == today else 0
     if count >= LIMIT:
         print(f"telegram: 0 posted (daily limit {LIMIT} reached)")
@@ -51,7 +57,8 @@ def main() -> int:
             continue
         if job["id"] in posted_ids:
             continue
-        if int(job.get("ref") or 0) in news_clusters:
+        ref = int(job.get("ref") or 0)
+        if ref in news_clusters and not (reply_mode and news_msgs.get(ref)):
             continue
         # The 12 h gate above reads the render's mtime, which is the post time, not the story's
         # age; the story's own date is the honest freshness signal.
@@ -98,7 +105,11 @@ def main() -> int:
         buttons = [[{"text": "სრულად წაკითხვა", "url": link}],
                    [{"text": "tbilisi.today", "url": "https://tbilisi.today"}]]
         try:
-            mid = telegram.send_video(file, caption, buttons=buttons)
+            kw: dict = {"buttons": buttons}
+            reply_to = news_msgs.get(int(job.get("ref") or 0)) if reply_mode else None
+            if reply_to:
+                kw["reply_to"] = reply_to
+            mid = telegram.send_video(file, caption, **kw)
             if mid:
                 posted_ids.add(job["id"])
                 count += 1
