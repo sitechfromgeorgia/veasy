@@ -47,6 +47,19 @@ def _key(kind: str, ref: str, surface: str, text: str) -> str:
     return hashlib.sha1(f"{kind}|{ref}|{surface}|{text[:120]}".encode()).hexdigest()[:16]
 
 
+def hourly_key(r: dict) -> str:
+    """The key `ops.corpus_hourly` stores for a text it has read: the whole text, where `_key` cuts at 120."""
+    return hashlib.sha1(f"{r.get('kind')}|{r.get('ref')}|{r.get('surface')}|{r.get('text') or ''}".encode()).hexdigest()[:16]
+
+
+def hourly_seen() -> set[str]:
+    """Keys the hourly review already read (it keeps them for three days); empty when there is no state."""
+    try:
+        return set(json.loads((CORPUS / "hourly_state.json").read_text(encoding="utf-8")).get("seen") or {})
+    except (OSError, ValueError, AttributeError):
+        return set()
+
+
 def seen(kind: str, ref: str, surface: str, text: str, day: str | None = None) -> bool:
     """Has this exact text already been recorded? Cheap, and it keeps a re-run from duplicating a day."""
     path = _path(day)
@@ -139,7 +152,8 @@ def days() -> list[str]:
     return sorted(p.stem for p in CORPUS.glob("*.jsonl"))
 
 
-def digest(day: str | None = None, limit: int | None = None, per_record: int = 1200) -> str:
+def digest(day: str | None = None, limit: int | None = None, per_record: int = 1200,
+           exclude: set[str] | None = None) -> str:
     """A compact, model-readable dump of one day: the material a daily reviewer reads.
 
     It is deliberately plain: one record per block, no JSON noise, so a model spends its tokens on the
@@ -154,6 +168,8 @@ def digest(day: str | None = None, limit: int | None = None, per_record: int = 1
     below is how a run reports what it actually read.
     """
     records = load(day)
+    if exclude:  # texts the hourly review already read (`hourly_key`); the daily run does not pay for them twice
+        records = [r for r in records if hourly_key(r) not in exclude]
     chosen = records if limit is None else records[:limit]
     blocks = []
     for r in chosen:
@@ -166,9 +182,11 @@ def digest(day: str | None = None, limit: int | None = None, per_record: int = 1
     return "\n\n---\n\n".join(blocks)
 
 
-def coverage(day: str | None = None, per_record: int = 1200) -> dict:
+def coverage(day: str | None = None, per_record: int = 1200, exclude: set[str] | None = None) -> dict:
     """How much of a day a digest would actually carry. A report that does not print this is lying."""
     records = load(day)
+    if exclude:
+        records = [r for r in records if hourly_key(r) not in exclude]
     full = sum(len(str(r.get("text", "")).strip()) for r in records)
     carried = sum(min(len(str(r.get("text", "")).strip()), per_record) for r in records)
     return {"records": len(records), "chars_stored": full, "chars_in_digest": carried,

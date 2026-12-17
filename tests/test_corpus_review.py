@@ -253,3 +253,75 @@ class Wrapper(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SkipsWhatTheHourlyReviewRead(unittest.TestCase):
+    """The daily run is the backstop: texts the hourly review already read cost no second Antigravity call."""
+
+    def setUp(self):
+        from tt_shorts import corpus
+        self.corpus = corpus
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = pathlib.Path(self.tmp.name)
+        self.summary = {"key": "a", "day": "2026-12-16", "kind": "story", "ref": "47960", "surface": "summary",
+                        "text": "ჩვენი შეჯამება, რომელიც საათობრივმა შემოწმებამ უკვე წაიკითხა. " * 20}
+        self.headline = {"key": "b", "day": "2026-12-16", "kind": "story", "ref": "47961", "surface": "headline",
+                         "text": "გამოცემის სათაური, რომელიც მხოლოდ დღიურ შემოწმებაში ხვდება. " * 20}
+        self.put([self.summary, self.headline])
+        self.patch = mock.patch.object(corpus, "CORPUS", self.dir)
+        self.patch.start()
+        self.reports = mock.patch.object(corpus_review, "REPORTS", self.dir / "reports")
+        self.reports.start()
+
+    def tearDown(self):
+        self.reports.stop()
+        self.patch.stop()
+        self.tmp.cleanup()
+
+    def put(self, rows):
+        (self.dir / "2026-12-16.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows),
+                                                   encoding="utf-8")
+
+    def seen(self, *rows):
+        (self.dir / "hourly_state.json").write_text(json.dumps(
+            {"seen": {self.corpus.hourly_key(r): "2026-12-16" for r in rows}}), encoding="utf-8")
+
+    def run_review(self, **kw):
+        prompts = []
+
+        def ask(prompt, **_):
+            prompts.append(prompt)
+            return '{"pairs": []}'
+        with mock.patch("tt_shorts.reader.ask", side_effect=ask), \
+                mock.patch("tt_shorts.reader.last_backend", return_value="agy"):
+            report = corpus_review.review("2026-12-16", dry=True, chunk_chars=24000, **kw)
+        return report, "\n".join(prompts)
+
+    def test_the_key_is_the_hourly_review_s_own(self):
+        from ops import corpus_hourly
+        r = self.summary
+        self.assertEqual(self.corpus.hourly_key(r), corpus_hourly._key(r["kind"], r["ref"], r["surface"], r["text"]))
+
+    def test_a_text_read_by_the_hourly_review_is_not_read_again(self):
+        self.seen(self.summary)
+        report, prompt = self.run_review()
+        self.assertEqual(report["skipped_hourly"], 1)
+        self.assertIn("გამოცემის სათაური", prompt)
+        self.assertNotIn("ჩვენი შეჯამება", prompt)
+
+    def test_include_hourly_reads_everything(self):
+        self.seen(self.summary)
+        report, prompt = self.run_review(include_hourly=True)
+        self.assertEqual(report["skipped_hourly"], 0)
+        self.assertIn("ჩვენი შეჯამება", prompt)
+
+    def test_a_day_read_entirely_by_the_hourly_review_is_a_clean_report(self):
+        self.seen(self.summary, self.headline)
+        report, prompt = self.run_review()
+        self.assertEqual(prompt, "")
+        self.assertEqual((report["records"], report["skipped_hourly"], report["chunks"]), (2, 2, 0))
+        out = self.dir / "reports"
+        out.mkdir(exist_ok=True)
+        (out / "2026-12-16.json").write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            corpus_report.run("2026-12-16", reports=out)  # accepted, no ReportError

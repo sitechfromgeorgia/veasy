@@ -170,7 +170,7 @@ def _quote_for(word: str, text: str) -> str:
 
 
 def review(day: str | None = None, model: str | None = None, dry: bool = False,
-           chunk_chars: int = 24000) -> dict:
+           chunk_chars: int = 24000, include_hourly: bool = False) -> dict:
     """Read one day's corpus, ask for defects, and teach kaeasy the ones worth teaching.
 
     A day is read in chunks rather than one call. Measured 2026-11-19: once the site's own articles joined
@@ -185,8 +185,20 @@ def review(day: str | None = None, model: str | None = None, dry: bool = False,
     if not records:
         return {"day": day, "records": 0, "pairs": 0, "accepted": [], "rejected": [],
                 "note": "no corpus for this day"}
-    text = corpus.digest(day)
-    cov = corpus.coverage(day)
+    # The hourly review (ops.corpus_hourly) already read our own texts with the same reader; reading them again
+    # here spent half of a day's Antigravity calls twice (2026-12-17: 542 of 1318 records, 48% of the digest).
+    # The daily run stays the backstop for what the hourly run left, and for the outlets' headlines.
+    seen = set() if include_hourly else corpus.hourly_seen()
+    text = corpus.digest(day, exclude=seen)
+    cov = corpus.coverage(day, exclude=seen)
+    skipped = sum(1 for r in records if corpus.hourly_key(r) in seen) if seen else 0
+    if not text.strip():
+        report = {"day": day or records[0].get("day"), "records": len(records), "skipped_hourly": skipped,
+                  "chars": 0, "chunks": 0, "chunk_failures": 0, "pairs": 0, "accepted": [], "rejected": [],
+                  "note": "every record was already read by the hourly review"}
+        if not dry:
+            _write_report(report)
+        return report
     from tt_shorts import reader
     # agy on the owner's subscription is the daily reader; the writer model is the fallback.
     pairs: list[dict] = []
@@ -229,7 +241,8 @@ def review(day: str | None = None, model: str | None = None, dry: bool = False,
         accepted, rejected = [], [{"note": "dry run, nothing written"}]
     else:
         accepted, rejected = _propose(pairs, day_text, day)
-    report = {"day": day or records[0].get("day"), "records": len(records), "chars": len(text),
+    report = {"day": day or records[0].get("day"), "records": len(records), "skipped_hourly": skipped,
+              "chars": len(text),
               "chunks": chunks, "chunk_failures": failures, "reader": reader.last_backend(),
               "coverage": cov, "pairs": len(pairs), "accepted": accepted, "rejected": rejected}
     if not dry:
@@ -253,8 +266,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--model", default=None)
     ap.add_argument("--dry", action="store_true", help="read and report, write nothing to kaeasy")
     ap.add_argument("--full", action="store_true", help="print the whole report instead of one summary line")
+    ap.add_argument("--include-hourly", action="store_true",
+                    help="also read the texts the hourly review already read (default: skip them)")
     a = ap.parse_args(argv)
-    r = review(a.day, a.model, a.dry)
+    r = review(a.day, a.model, a.dry, include_hourly=a.include_hourly)
     # The report itself is `reports/<day>.json`, written whole by review(). What goes to stdout is a
     # display line: it used to be the report cut at 4000 characters and redirected into a data file by
     # the wrapper, which parsed the cut file on 7 of 27 days (audit 2026-12-15, P1-1).

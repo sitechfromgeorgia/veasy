@@ -54,7 +54,9 @@ def load(day: str, reports: pathlib.Path | None = None, since: float | None = No
     records, chunks, failed = data.get("records"), data.get("chunks"), data.get("chunk_failures") or 0
     if not isinstance(records, int) or records <= 0:
         raise ReportError(f"empty report {p}: no records were read")
-    if not isinstance(chunks, int) or chunks <= 0 or failed >= chunks:
+    # A day whose every record the hourly review had already read needs no call: that report says so itself.
+    all_read_hourly = data.get("skipped_hourly") == records and chunks == 0
+    if not all_read_hourly and (not isinstance(chunks, int) or chunks <= 0 or failed >= chunks):
         raise ReportError(f"report {p} read no chunk ({chunks} chunks, {failed} failed)")
     return data
 
