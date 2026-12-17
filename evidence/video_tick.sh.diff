@@ -1,0 +1,73 @@
+--- /root/.hermes/profiles/tbilisi/scripts/video_tick.sh	2026-11-17 03:35:21.358431304 +0400
++++ ops/video_tick.sh.proposed	2026-12-17 22:23:34.704053067 +0400
+@@ -3,10 +3,19 @@
+ # Quality gate stays in the engine; a wave of four keeps a bad batch small.
+ # The producer inspection runs once a day, on the 23:05 wave.
+ set -uo pipefail
++# 2026-12-17: this unit has no User=, so systemd starts it with no $HOME and agy (the proofread) died in 0.5 s with
++# "$HOME is not defined", which held every story from 2026-12-15 20:11 UTC. tt_shorts.reader now fills HOME for agy
++# itself; this line is the same fix for everything else the tick starts.
++export HOME="${HOME:-/root}"
+ export PATH="/root/.hermes/tools/node-26.7.0-linux-x64/bin:/root/.hermes/tools/ffmpeg-9.0.1-linux-x64/bin:/root/.hermes/tools/python-3.14.7+202****0901-linux-x64/bin:$PATH"
+ exec 9>/var/lock/veasy-tick.lock
+ flock -n 9 || exit 0
+ cd /root/.hermes/shared-plugins/veasy
++TICK_START=$(date -u +%FT%TZ)
++mkdir -p data/logs data/tick
++RUN_JSON=data/tick/queue-run.json
++DAILY_JSON=data/tick/daily.json
++rm -f "$RUN_JSON" "$DAILY_JSON"
+ set -a
+ . /root/.hermes/profiles/tbilisi/.env
+ set +a
+@@ -26,7 +35,19 @@
+     .venv/bin/python -m ops.facebook_top --live 2>&1 | tail -1
+   fi
+ }
+-if pgrep -f "tt_shorts.engine queue run" >/dev/null || pgrep -f "tt_shorts.engine render" >/dev/null; then .venv/bin/python -m ops.telegram_top 2>&1 | tail -1; fb_top; exit 0; fi
++# One line per tick in data/logs/tick.log (ops/tick_log.py): what was queued, tried, held, failed and posted.
++tick_line() {
++  .venv/bin/python -m ops.tick_log --run "$RUN_JSON" --daily "$DAILY_JSON" --telegram "${TG_OUT:-}" \
++    --since "$TICK_START" >/dev/null 2>&1 || true
++}
++# pgrep -f matches the WHOLE command line anywhere, so any process that merely mentions the string (an agent session
++# whose prompt quotes this script, an editor, a `grep`) made the tick take this branch and exit without rendering:
++# the 22:11 +04 tick of 2026-12-17 did exactly that. Anchored: the command line must START with a python running the module.
++BUSY='^[^ ]*python[^ ]* -m tt_shorts\.engine (queue run|render)'
++if pgrep -f "$BUSY" >/dev/null; then
++  TG_OUT=$(.venv/bin/python -m ops.telegram_top 2>&1 | tail -1); echo "$TG_OUT"; fb_top
++  echo '{"summary": {"busy": true, "attempted": 0}}' > "$RUN_JSON"; tick_line; exit 0
++fi
+ # 2026-11-16: this window must stay INSIDE the posting rule, not wider than it. ops.facebook_top
+ # refuses a story older than AGE_HOURS (18), so queueing at 48 h rendered videos that could never be
+ # posted: job 2b8dd335fac0 rendered today for a story dated 2026-11-11 and the selector skipped it as
+@@ -44,18 +65,25 @@
+ print(d.get('count',0) if d.get('day')=='$TODAY' else 0)
+ " 2>/dev/null || echo 0)
+ if [ "${DONE:-0}" -lt 18 ]; then
+-  .venv/bin/python -m ops.daily --limit 12 --hours 18 --run 0 2>&1 | tail -2
++  .venv/bin/python -m ops.daily --limit 12 --hours 18 --run 0 > "$DAILY_JSON" 2>data/logs/tick-daily.err
+ fi
+ export TT_QUEUE_PARALLEL=1
+-export TT_REPAIR_SCENES=1
++# (TT_REPAIR_SCENES=1 was exported here; nothing reads it since normalise.py replaced the scene repair on 2026-11-18.)
+ # Economy mode (owner, 2026-11-16: "ყველგან შეამცირე ზოგადად რილსების კეთება, ეკონომ რეჟიმში
+ # გადავირვართ დროებით"). Two workers writing two stories each was four writer calls per wave every
+ # half hour, which is the single biggest consumer of the writer seat. One worker and one story per
+ # wave is a quarter of that, and the posting lane is capped at three a day besides.
+-.venv/bin/python -m tt_shorts.engine queue run --max 2 >/dev/null 2>&1
++# 2026-12-17: the tick used to try two jobs, oldest first, and throw the answer away. 109 of 139 jobs since 12-15 never
++# ran and nobody could see why. Now: up to 10 attempts, stop after 3 videos passed (the day posts 15-20), start no new job
++# after 60 minutes (the unit's limit is 90), newest first, and anything queued over 18 h is retired as stale. The run's
++# JSON and stderr are kept; tick_line turns them into one line.
++.venv/bin/python -m tt_shorts.engine queue run --max 10 --target-done 3 --budget-min 60 \
++  > "$RUN_JSON" 2>data/logs/tick-queue.err
+ wait
+-.venv/bin/python -m ops.telegram_top 2>&1 | tail -2
++TG_OUT=$(.venv/bin/python -m ops.telegram_top 2>&1 | tail -2)
++echo "$TG_OUT"
+ fb_top
++tick_line
+ if [ "$(date +%H)" = "23" ]; then
+   /root/sitech/tt-team/dispatch.sh video "Inspect today's renders under data/renders/tbilisi-today. Pull a still at the hook and at the end card for each, check for clipped text, a wrong date or a wrong link, and list every defect with the file path and the frame time. Do not render and do not publish. If everything passes, say so in one line." 2>&1 | tail -1
+ fi

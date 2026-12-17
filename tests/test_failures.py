@@ -108,7 +108,7 @@ class Writer(Home):
     def test_failed_passes_are_reported_and_the_last_one_raised(self):
         from tt_shorts import writer
         seen = []
-        answer = json.dumps({"narration": "ერთი ორი", "scenes": []})
+        answer = json.dumps({"narration": "ერთი ორი", "scenes": [{"type": "stat"}]})  # a story with scenes: an empty one has its own check
         with mock.patch.object(writer, "_call", return_value=answer), \
                 mock.patch.object(writer, "_checks", return_value=["K9: scene 1 (stat) gets only 2 words"]), \
                 mock.patch.object(writer.kaeasy, "prompt_block", return_value=""):
