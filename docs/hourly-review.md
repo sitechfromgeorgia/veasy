@@ -25,8 +25,9 @@ The channel is the `channel=` argument, else the name of the running script (see
 
 Every review runs on Gemini 4 Neon (High) through `agy`; the video proofreading uses the same weekly Gemini allowance and
 falls back to Claude Sonnet in agy. Two rules keep the week from running dry:
-- `kb_hourly.sh` reads `agy usage` and skips the hour when the Gemini week has less left than half of its remaining
-  time share (6% left with 65 h to go skips; unread texts stay unseen and are read later).
+- `kb_hourly.sh` reads `agy usage` and skips the hour only when the Gemini week is used up (owner decision 2026-12-17:
+  use Antigravity while it lasts, the week renews and KAeasy needs it less as it grows). A skipped hour loses nothing:
+  unread texts stay unseen and a later run reads them; the video proofreading falls back to Claude Sonnet in agy.
 - The daily review (`ops.corpus_review`) skips every text the hourly review already read (`corpus.hourly_key`, the
   hourly state's `seen`), so it reads the outlets' headlines and only what the hourly run left: 2026-12-16 went from
   209k characters (9 calls) to 111k (5). `--include-hourly` reads everything again.
