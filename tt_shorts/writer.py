@@ -130,7 +130,36 @@ def _provider() -> tuple[str, str, dict, str, dict]:
     return url, os.environ.get("SHORTS_WRITER_KEY", ""), {}, "SHORTS_WRITER_KEY", {"User-Agent": "veasy-writer"}
 
 
+ROUTE_ROLE = "ka_writing"
+ROUTE_FILE = pathlib.Path(os.environ.get("FREE_ROUTE_FILE", "/root/sitech/COORDINATION/free-models/free_route.py"))
+
+
+def _route_text(prompt: str, model: str, max_tokens: int) -> str | None:
+    """The free-model router's answer for role ka_writing (the lanes the lab measured best on Georgian writing, in order, free
+    first), or None to let the fixed chain below run. On by default; SHORTS_WRITER_ROUTE=0 turns it off. Only a call on one of
+    the default model names goes through it: a server named by SHORTS_WRITER_URL, or a caller that names its own model, keeps
+    its own route. The router is loaded by path, so nothing from its directory can shadow a module of ours. Any failure,
+    including a missing router, returns None: the chain that ran before the router stays the last resort."""
+    if os.environ.get("SHORTS_WRITER_ROUTE", "1") == "0" or os.environ.get("SHORTS_WRITER_URL"):
+        return None
+    if model not in (MODEL, GROQ_MODEL, NVIDIA_MODEL, OPENCODE_MODEL):
+        return None
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("free_route", ROUTE_FILE)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        got = mod.call(ROUTE_ROLE, [{"role": "user", "content": prompt}], max_tokens=max_tokens, temperature=0.3,
+                       timeout=180, source="veasy_writer", no_think=True)
+        return got["text"] if got.get("ok") else None
+    except Exception:
+        return None
+
+
 def _call(prompt: str, model: str, max_tokens: int = 1800, tries: int = 3) -> str:
+    routed = _route_text(prompt, model, max_tokens)
+    if routed is not None:
+        return routed
     url, key, extra, name, headers = _provider()
     if name == "groq_api_key" and model == MODEL:
         model = GROQ_MODEL  # the caller used the default; on Groq that name does not exist

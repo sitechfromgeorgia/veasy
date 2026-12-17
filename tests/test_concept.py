@@ -328,6 +328,49 @@ class Provider(unittest.TestCase):
                 writer._call("p", "m")
 
 
+class WriterRoute(unittest.TestCase):
+    """writer._route_text: the free-model router first, the fixed chain as the last resort. The router is a fake file."""
+
+    def router(self, body: str) -> pathlib.Path:
+        d = pathlib.Path(tempfile.mkdtemp())
+        f = d / "free_route.py"
+        f.write_text(body, encoding="utf-8")
+        return f
+
+    OK = "def call(role, messages, **kw):\n    return {'ok': True, 'text': role + ':' + messages[0]['content'] + ':' + str(kw.get('no_think')), 'lane': 'x:y'}\n"
+
+    def route(self, body, model=None, env=None):
+        f = self.router(body)
+        with mock.patch.object(writer, "ROUTE_FILE", f), mock.patch.dict(os.environ, {"SHORTS_WRITER_ROUTE": "1", **(env or {})}):
+            os.environ.pop("SHORTS_WRITER_URL", None) if not (env or {}).get("SHORTS_WRITER_URL") else None
+            return writer._route_text("prompt", model or writer.MODEL, 1800)
+
+    def test_default_model_goes_through_the_router_for_ka_writing_without_hidden_thinking(self):
+        self.assertEqual(self.route(self.OK), "ka_writing:prompt:True")
+        self.assertEqual(self.route(self.OK, model=writer.GROQ_MODEL), "ka_writing:prompt:True")
+
+    def test_it_can_be_switched_off_and_never_touches_other_routes(self):
+        self.assertIsNone(self.route(self.OK, env={"SHORTS_WRITER_ROUTE": "0"}))
+        self.assertIsNone(self.route(self.OK, model="some/other-model"))
+        self.assertIsNone(self.route(self.OK, env={"SHORTS_WRITER_URL": "https://a.test/v1"}))
+
+    def test_a_failed_or_broken_router_leaves_the_fixed_chain_to_run(self):
+        self.assertIsNone(self.route("def call(role, messages, **kw):\n    return {'ok': False, 'text': '', 'tried': []}\n"))
+        self.assertIsNone(self.route("def call(role, messages, **kw):\n    raise RuntimeError('boom')\n"))
+        self.assertIsNone(self.route("this is not python"))
+        with mock.patch.object(writer, "ROUTE_FILE", pathlib.Path("/nonexistent/free_route.py")), \
+                mock.patch.dict(os.environ, {"SHORTS_WRITER_ROUTE": "1"}):
+            self.assertIsNone(writer._route_text("p", writer.MODEL, 10))
+
+    def test_call_uses_the_router_answer_and_falls_back_to_the_chain(self):
+        with mock.patch.object(writer, "_route_text", return_value="routed"):
+            self.assertEqual(writer._call("p", writer.MODEL), "routed")
+        with mock.patch.object(writer, "_route_text", return_value=None), \
+                mock.patch.object(writer, "_provider", return_value=("https://a.test/v1/chat/completions", "", {}, "K", {})):
+            with self.assertRaisesRegex(RuntimeError, "K is not set"):      # the chain ran
+                writer._call("p", writer.MODEL)
+
+
 class WriteStory(unittest.TestCase):
     """engine.write_story on the explainer: the idea first, the script after, the idea kept and remembered."""
 
