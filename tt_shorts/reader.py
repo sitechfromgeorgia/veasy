@@ -72,13 +72,48 @@ def ask(prompt: str, *, model: str | None = None, max_tokens: int = 1500, json_o
         # empty answer: fall through to the writer model, which is slower but always present.
     if agy_only:
         _set_backend("none")
-        raise AgyUnavailable(f"agy answered nothing (model {model or DEFAULT_MODEL}, backend {backend()})")
+        why = f"; {_LAST_ERROR}" if _LAST_ERROR else ""
+        raise AgyUnavailable(f"agy answered nothing (model {model or DEFAULT_MODEL}, backend {backend()}{why})")
     from tt_shorts import writer
     _set_backend("writer")
     return writer._call(prompt, writer.MODEL, max_tokens=max_tokens)
 
 
 _LAST_BACKEND = ""
+_LAST_ERROR = ""
+
+
+def agy_env() -> dict:
+    """The environment agy runs in: ours, with HOME guaranteed.
+
+    A systemd unit without `User=` starts with no $HOME, and agy then dies in 0.5 s with "$HOME is not defined"
+    before it writes any log. veasy-tick.service is such a unit, so from 2026-12-15 20:11 UTC (the first tick after the
+    proofread became agy-only) every proofread in the tick answered nothing and held its story (reproduced with
+    `systemd-run`; the hourly KAeasy service sets User=root, which is why it kept working)."""
+    env = dict(os.environ)
+    if not env.get("HOME"):
+        try:
+            import pwd
+            env["HOME"] = pwd.getpwuid(os.getuid()).pw_dir
+        except (ImportError, KeyError, OSError):
+            env["HOME"] = "/root"
+    return env
+
+
+def _why(text: str, n: int = 160) -> str:
+    """The first meaningful lines of an agy stderr/stdout, flattened, for the hold reason."""
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip() and not ln.lstrip().startswith("I1")]
+    return " | ".join(lines)[:n]
+
+
+def _set_error(text: str) -> None:
+    global _LAST_ERROR
+    _LAST_ERROR = text
+
+
+def last_error() -> str:
+    """Why the most recent agy call answered nothing ('' when it answered)."""
+    return _LAST_ERROR
 
 
 def _set_backend(name: str) -> None:
@@ -105,6 +140,7 @@ def _agy(prompt: str, *, model: str | None = None, json_out: bool = False,
     expanded as a skill request.
     """
     if not available():
+        _set_error(f"the agy binary is missing or not executable ({AGY})")
         return ""
     cmd = [AGY, "-p", prompt, "--model", model or DEFAULT_MODEL,
            # Headless mode cannot answer a permission prompt, so any tool request is auto-denied and the
@@ -116,11 +152,21 @@ def _agy(prompt: str, *, model: str | None = None, json_out: bool = False,
         cmd += ["--json-schema", json.dumps(schema, ensure_ascii=False), "--disable-slash-commands"]
     if json_out or schema is not None:
         cmd += ["--output-format", "json"]
+    _set_error("")
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT, encoding="utf-8")
-    except (subprocess.TimeoutExpired, OSError):
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT, encoding="utf-8",
+                           stdin=subprocess.DEVNULL, env=agy_env())
+    except subprocess.TimeoutExpired:
+        _set_error(f"timed out after {TIMEOUT} s")
         return ""
+    except OSError as e:
+        _set_error(f"{type(e).__name__}: {e}")
+        return ""
+    if p.returncode != 0 or not (p.stdout or "").strip():
+        # What agy said about why: the first lines of stderr (e.g. "$HOME is not defined"), never the prompt.
+        _set_error(f"exit {p.returncode}: {_why(p.stderr) or _why(p.stdout) or 'no output'}")
     if json_out or schema is not None:
+        status = ""
         for line in (p.stdout or "").splitlines():
             line = line.strip()
             if not line.startswith("{"):
@@ -131,12 +177,18 @@ def _agy(prompt: str, *, model: str | None = None, json_out: bool = False,
                 continue
             if not isinstance(env, dict):
                 continue
+            status = str(env.get("status") or env.get("error") or status)[:80]
             # A schema call answers in `structured_output`; a plain json call in `response`. Both are
             # what the caller wants as text, so a caller that asked for JSON is never left with "".
             if schema is not None and isinstance(env.get("structured_output"), (dict, list)):
                 return json.dumps(env["structured_output"], ensure_ascii=False)
             if "response" in env:
-                return str(env.get("response") or "").strip()
+                answer = str(env.get("response") or "").strip()
+                if not answer:
+                    _set_error(f"the envelope has an empty response (status {status or '?'})")
+                return answer
+        if not _LAST_ERROR:
+            _set_error(f"no JSON envelope in the output (status {status or '?'}): {_why(p.stdout)}")
         return ""
     return (p.stdout or "").strip()
 

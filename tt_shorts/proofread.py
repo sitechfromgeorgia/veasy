@@ -28,6 +28,7 @@ import json
 import os
 import re
 import sys
+import time
 
 # agy model ids, as `agy models` lists them (checked 2026-12-15). The second is a separate quota from the first.
 MODEL = os.environ.get("TT_PROOFREAD_MODEL") or "gemini-4-neon-high"
@@ -42,6 +43,17 @@ SCHEMA = {
         "required": ["span"]}}},
     "required": ["findings"],
 }
+
+
+# A call that answers nothing is tried again, a few times, with a growing pause, before the next model is asked. Bounded
+# by TRIES per model and by BUDGET seconds for the whole proofread, so a dead agy holds the story within about a
+# minute and a half and a flaky one (a killed run, a busy shared server) still gets a reading. The gate itself does not
+# change: no verdict from either model = the story is held, never published unread.
+TRIES = max(1, int(os.environ.get("TT_PROOFREAD_TRIES", "3")))
+BACKOFF = float(os.environ.get("TT_PROOFREAD_BACKOFF", "6"))  # seconds before the 2nd try; doubles after that
+BUDGET = float(os.environ.get("TT_PROOFREAD_BUDGET", "420"))  # seconds of retrying for one proofread, all models
+_sleep = time.sleep  # a test replaces it
+_clock = time.monotonic
 
 
 class Unavailable(RuntimeError):
@@ -160,7 +172,7 @@ def _hold(reason: str) -> Unavailable:
     print(f"proofread: HELD, {reason}", file=sys.stderr)
     try:
         from tt_shorts import store
-        store.log("proofread_held", reason=reason[:300])
+        store.log("proofread_held", reason=reason[:700])
     except Exception:  # noqa: BLE001 - the log line above is the record when the store is unavailable
         pass
     return Unavailable(reason)
@@ -175,20 +187,29 @@ def findings(story: dict, model: str | None = None) -> list[dict]:
         return []
     from tt_shorts import reader
     answer, tried = "", []
+    started = _clock()
     for m in agy_models(model):
-        try:
-            got = reader.ask(PROMPT + text, model=m, max_tokens=900, json_out=True, schema=SCHEMA, agy_only=True)
-        except Exception as e:  # noqa: BLE001 - recorded in `tried`, then the next agy model
-            tried.append(f"{m}: {type(e).__name__}: {str(e)[:100]}")
-            continue
-        if reader.last_backend() != "agy":
-            tried.append(f"{m}: answered by backend {reader.last_backend()!r}, not agy")
-            continue
-        if not _answered(got):
-            tried.append(f"{m}: no verdict in the answer")
-            continue
-        answer = got
-        break
+        for attempt in range(TRIES):
+            if attempt:
+                if _clock() - started + BACKOFF * 2 ** (attempt - 1) > BUDGET:
+                    tried.append(f"{m}: retry budget of {BUDGET:g} s spent")
+                    break
+                _sleep(BACKOFF * 2 ** (attempt - 1))
+            try:
+                got = reader.ask(PROMPT + text, model=m, max_tokens=900, json_out=True, schema=SCHEMA, agy_only=True)
+            except Exception as e:  # noqa: BLE001 - recorded in `tried`, then the next try or model
+                tried.append(f"{m}#{attempt + 1}: {type(e).__name__}: {str(e)[:160]}")
+                continue
+            if reader.last_backend() != "agy":
+                tried.append(f"{m}#{attempt + 1}: answered by backend {reader.last_backend()!r}, not agy")
+                continue
+            if not _answered(got):
+                tried.append(f"{m}#{attempt + 1}: no verdict in the answer")
+                continue
+            answer = got
+            break
+        if answer:
+            break
     if not answer:
         raise _hold("no agy backend answered the proofread (" + "; ".join(tried) + ")")
     found = _parse(answer)
