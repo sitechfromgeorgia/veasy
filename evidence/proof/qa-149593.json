@@ -1,0 +1,33 @@
+{
+ "file": "/root/sitech/scratch/wp-vl-home/renders/tbilisi-today/2026-12-17/149593-news-roll-editorial-roll.mp4",
+ "seconds": 18.9,
+ "size": [
+  1080,
+  1920
+ ],
+ "loudness": {
+  "I": -17.4,
+  "LRA": 2.6
+ },
+ "opening_ink": 0.061,
+ "sheet": "/root/sitech/scratch/wp-vl-home/renders/tbilisi-today/2026-12-17/149593-news-roll-editorial-roll.sheet.jpg",
+ "probe": {
+  "problems": [],
+  "frames": [
+   106,
+   249,
+   424,
+   565
+  ],
+  "texts": 73
+ },
+ "flash": {
+  "checked": true,
+  "area": 0.0,
+  "at": 0.0,
+  "signal": "luminance",
+  "seconds": 18.87,
+  "limit": 0.25
+ },
+ "problems": []
+}

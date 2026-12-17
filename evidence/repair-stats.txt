@@ -1,0 +1,25 @@
+story outcomes since 2026-12-14T20: 72
+
+outcome | stories | failed passes before it (value: stories)
+--- | --- | ---
+error: content | 25 | {5: 25}
+written, checks passed | 9 | {0: 6, 1: 3}
+written, failed structure check | 5 | {1: 4, 2: 1}
+error: transient | 33 | {0: 1, 1: 21, 2: 5, 3: 2, 4: 2, 5: 2}
+
+stories whose FIRST pass failed and were saved by a repair: 3; lost after every pass: 25 -> a repair saves 3/28 = 11%
+saved ones used exactly this many repairs: [1, 1, 1]
+
+failed write passes by rule (one row per rule per pass):
+   151  motion still
+    63  draw: ...
+    45  K14
+    25  N2
+    21  K16
+    21  structure/other: Unavailable: no agy backend answered the
+    13  KE
+    10  structure/other: scene N (points): items: N, needs N-N
+    10  structure/other: RuntimeError: writer model failed: HTTP 
+     8  structure/other: motion lists: N list scenes (N steps, N 
+     7  structure/other: motion lists: N list scenes (N points, N
+     6  structure/other: scene N (pair): items[N].title: N charac

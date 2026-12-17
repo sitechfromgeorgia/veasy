@@ -1,0 +1,80 @@
+{
+ "file": "/root/sitech/scratch/wp-vl-home/renders/tbilisi-today/2026-12-17/149593-news-roll-editorial-roll.mp4",
+ "seconds": 18.9,
+ "format": "news-roll",
+ "look": "editorial",
+ "style": {
+  "hook": "underline",
+  "motif": "grid",
+  "enter": "reveal",
+  "director": "draw",
+  "motion": {
+   "damping": 20,
+   "stiffness": 140,
+   "enter_frames": 12,
+   "stagger_frames": 6
+  },
+  "current": "right",
+  "flow": [
+   1,
+   0
+  ]
+ },
+ "style_slug": "dataviz",
+ "transition": "line",
+ "outro": "card",
+ "theme": "dark",
+ "mode": "dark",
+ "captions": "roll",
+ "voice": "family",
+ "engine": "gemini",
+ "music": "economy-1.m4a",
+ "brand": "tbilisi-today",
+ "story": "/root/sitech/scratch/wp-vl-home/stories/tbilisi-today/2026-12-17/149593.json",
+ "scenes": [
+  "hook",
+  "draw",
+  "points",
+  "end"
+ ],
+ "voice_qa": [
+  {
+   "word": "number 10000",
+   "score": 0.0,
+   "number_mismatch": true,
+   "expected": 10000,
+   "heard": []
+  }
+ ],
+ "kaeasy": "0.8.1+3408b7b",
+ "probe": {
+  "problems": [],
+  "issues": [],
+  "frames": [
+   106,
+   249,
+   424,
+   565
+  ],
+  "texts": 73,
+  "seconds": 18.1
+ },
+ "motion": {
+  "holds": [],
+  "warnings": []
+ },
+ "novelty": {
+  "similarity": 3.857,
+  "distance": 0.449,
+  "nearest": "46370",
+  "too_close": false,
+  "rerolls": 0,
+  "kept": false,
+  "warning": null
+ },
+ "sfx": 0,
+ "media": [],
+ "warnings": [],
+ "problems": [],
+ "props": "/root/sitech/scratch/wp-vl-home/renders/tbilisi-today/2026-12-17/149593-news-roll-editorial-roll.props.json"
+}

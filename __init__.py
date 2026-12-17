@@ -329,7 +329,11 @@ TOOLS = {
                         "priority": {"type": "integer", "description": "add: higher runs first (default 0)."},
                         "state": {"type": "string", "enum": ["queued", "writing", "rendering", "done", "held",
                                                              "failed", "cancelled"], "description": "list: filter."},
-                        "max": {"type": "integer", "description": "run: jobs to process this time (default 5)."}},
+                        "max": {"type": "integer", "description": "run: jobs to process this time (default 5)."},
+                        "budget_min": {"type": "number", "description": "run: start no new job after this many minutes "
+                                       "(default: no budget)."},
+                        "target_done": {"type": "integer", "description": "run: stop after this many videos passed QA "
+                                        "(default: no target)."}},
                      "required": ["action"]},
                     "The job queue: add a video (same request twice = the same job), list jobs and counts, run up to "
                     "max queued jobs (write, check, render, qa; one worker at a time), show/retry/cancel one. A done "
@@ -337,7 +341,9 @@ TOOLS = {
                     lambda a: _engine("queue", [a["action"]] + ([str(a["id"])] if a.get("id") else []) + _flags(
                         a, ("program", "source", "ref", "story", "brand", "format", "look", "captions", "transition", "outro",
                             "voice", "music", "platform", "beats", "chapters", "engine", "director", "rubric", "part", "renderer",
-                            "style", "priority", "state", "max")))),
+                            "style", "priority", "state", "max")) + _flags(
+                        {"budget-min": a.get("budget_min"), "target-done": a.get("target_done")},
+                        ("budget-min", "target-done")))),
     "veasy_compose": ({"type": "object", "properties": {
                           "action": {"type": "string", "enum": ["scaffold", "check", "look", "render", "promote",
                                                                 "templates", "blocks"]},

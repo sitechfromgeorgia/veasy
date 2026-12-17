@@ -1,0 +1,29 @@
+{
+ "busy": false,
+ "processed": [
+  {
+   "id": "24a456a3e7dc",
+   "name": "tbilisi-today-149452-news-roll",
+   "state": "failed",
+   "error": "ChecksFailed: checks failed: proofread: „შეგროვული“ ქართულში ასეთი სიტყვა არ არსებობს; მიმღეობის ფორმა არასწორადაა აგებული. -> შეგროვებული"
+  }
+ ],
+ "counts": {
+  "cancelled": 1843,
+  "done": 495,
+  "failed": 709,
+  "held": 122,
+  "queued": 9
+ },
+ "summary": {
+  "busy": false,
+  "queued": 9,
+  "attempted": 1,
+  "done": 0,
+  "held": 0,
+  "failed": 1,
+  "retry": 0,
+  "stale": 0,
+  "seconds": 51
+ }
+}

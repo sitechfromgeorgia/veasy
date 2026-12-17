@@ -1,0 +1,100 @@
+{
+ "file": "/root/sitech/scratch/wp-vl-home/renders/tbilisi-today/2026-12-17/149730-news-roll-editorial-roll.mp4",
+ "seconds": 23.5,
+ "format": "news-roll",
+ "look": "editorial",
+ "style": {
+  "hook": "stack",
+  "motif": "icons",
+  "enter": "scale",
+  "director": "data",
+  "motion": {
+   "damping": 20,
+   "stiffness": 170,
+   "enter_frames": 10,
+   "stagger_frames": 5
+  },
+  "current": "up",
+  "flow": [
+   0,
+   -1
+  ]
+ },
+ "style_slug": "dataviz",
+ "transition": "meter",
+ "outro": "card",
+ "theme": "dark",
+ "mode": "dark",
+ "captions": "roll",
+ "voice": "family",
+ "engine": "gemini",
+ "music": "politics-1.m4a",
+ "brand": "tbilisi-today",
+ "story": "/root/sitech/scratch/wp-vl-home/stories/tbilisi-today/2026-12-17/149730.json",
+ "scenes": [
+  "hook",
+  "stat",
+  "compare",
+  "end"
+ ],
+ "voice_qa": [
+  {
+   "word": "number 5",
+   "score": 0.0,
+   "number_mismatch": true,
+   "expected": 5,
+   "heard": [
+    1
+   ]
+  },
+  {
+   "word": "number 21",
+   "score": 0.0,
+   "number_mismatch": true,
+   "expected": 21,
+   "heard": [
+    1
+   ]
+  },
+  {
+   "word": "number 7",
+   "score": 0.0,
+   "number_mismatch": true,
+   "expected": 7,
+   "heard": [
+    1
+   ]
+  }
+ ],
+ "kaeasy": "0.8.1+3408b7b",
+ "probe": {
+  "problems": [],
+  "issues": [],
+  "frames": [
+   228,
+   355,
+   544,
+   705
+  ],
+  "texts": 74,
+  "seconds": 8.5
+ },
+ "motion": {
+  "holds": [],
+  "warnings": []
+ },
+ "novelty": {
+  "similarity": 3.857,
+  "distance": 0.449,
+  "nearest": "45855",
+  "too_close": false,
+  "rerolls": 0,
+  "kept": false,
+  "warning": null
+ },
+ "sfx": 0,
+ "media": [],
+ "warnings": [],
+ "problems": [],
+ "props": "/root/sitech/scratch/wp-vl-home/renders/tbilisi-today/2026-12-17/149730-news-roll-editorial-roll.props.json"
+}

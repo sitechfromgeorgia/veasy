@@ -1,0 +1,5 @@
+HOME=''  (empty = the systemd condition)
+2026-12-17T18:20:24Z
+queue run exit 0
+2026-12-17T18:29:54Z tick new=? queued=9 stale=0 attempted=3 done=2 held=0 failed=1 retry=0 posted_tg=0 posted_fb=0 secs=570
+2026-12-17T18:29:54Z

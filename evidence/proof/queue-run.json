@@ -1,0 +1,43 @@
+aligned 30 words
+aligned 38 words
+{
+ "busy": false,
+ "processed": [
+  {
+   "id": "24a456a3e7dc",
+   "name": "tbilisi-today-149452-news-roll",
+   "state": "failed",
+   "error": "ChecksFailed: checks failed: scene 1 (steps): items[2]: 42 characters, at most 40 (it must fit the screen)"
+  },
+  {
+   "id": "a10ddb83b000",
+   "name": "tbilisi-today-149593-news-roll",
+   "state": "done",
+   "error": null
+  },
+  {
+   "id": "104e730cd5ec",
+   "name": "tbilisi-today-149730-news-roll",
+   "state": "done",
+   "error": null
+  }
+ ],
+ "counts": {
+  "cancelled": 1843,
+  "done": 495,
+  "failed": 709,
+  "held": 122,
+  "queued": 9
+ },
+ "summary": {
+  "busy": false,
+  "queued": 9,
+  "attempted": 3,
+  "done": 2,
+  "held": 0,
+  "failed": 1,
+  "retry": 0,
+  "stale": 0,
+  "seconds": 570
+ }
+}

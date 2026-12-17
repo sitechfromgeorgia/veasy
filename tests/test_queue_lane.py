@@ -187,6 +187,29 @@ class Tick(Home):
         self.assertEqual(out["summary"]["attempted"], 0)
 
 
+class PluginTool(unittest.TestCase):
+    def test_the_veasy_queue_tool_passes_the_budget_and_the_target_to_the_cli(self):
+        from tests.test_plugin import load_plugin
+        plugin = load_plugin()
+        seen = []
+        with mock.patch.object(plugin, "_engine", lambda sub, args: seen.append((sub, args)) or "{}"):
+            handler = plugin.TOOLS["veasy_queue"][-1]
+            handler({"action": "run", "max": 10, "budget_min": 60, "target_done": 3})
+            handler({"action": "run"})
+        self.assertEqual(seen[0], ("queue", ["run", "--max", "10", "--budget-min", "60", "--target-done", "3"]))
+        self.assertEqual(seen[1], ("queue", ["run"]))
+        props = plugin.TOOLS["veasy_queue"][0]["properties"]
+        self.assertIn("budget_min", props)
+        self.assertIn("target_done", props)
+
+    def test_the_cli_knows_the_flags(self):
+        from tt_shorts import engine
+        with mock.patch("tt_shorts.queue.run", return_value={"processed": []}) as run, \
+                mock.patch.object(engine, "out", side_effect=lambda r, code=0: code):
+            engine.main(["queue", "run", "--max", "7", "--budget-min", "30", "--target-done", "2"])
+        run.assert_called_once_with(7, "gemini", budget_s=1800.0, target_done=2)
+
+
 class GivenUp(unittest.TestCase):
     def test_a_cluster_whose_videos_failed_twice_is_not_picked_again(self):
         from ops import daily
