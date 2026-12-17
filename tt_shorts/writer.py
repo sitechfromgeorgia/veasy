@@ -134,15 +134,20 @@ ROUTE_ROLE = "ka_writing"
 ROUTE_FILE = pathlib.Path(os.environ.get("FREE_ROUTE_FILE", "/root/sitech/COORDINATION/free-models/free_route.py"))
 
 
+def _route_applies(model: str) -> bool:
+    """Is this call one the free-model router serves (route on, no custom server, one of the default model names)?"""
+    if os.environ.get("SHORTS_WRITER_ROUTE", "1") == "0" or os.environ.get("SHORTS_WRITER_URL"):
+        return False
+    return model in (MODEL, GROQ_MODEL, NVIDIA_MODEL, OPENCODE_MODEL)
+
+
 def _route_text(prompt: str, model: str, max_tokens: int) -> str | None:
     """The free-model router's answer for role ka_writing (the lanes the lab measured best on Georgian writing, in order, free
     first), or None to let the fixed chain below run. On by default; SHORTS_WRITER_ROUTE=0 turns it off. Only a call on one of
     the default model names goes through it: a server named by SHORTS_WRITER_URL, or a caller that names its own model, keeps
     its own route. The router is loaded by path, so nothing from its directory can shadow a module of ours. Any failure,
     including a missing router, returns None: the chain that ran before the router stays the last resort."""
-    if os.environ.get("SHORTS_WRITER_ROUTE", "1") == "0" or os.environ.get("SHORTS_WRITER_URL"):
-        return None
-    if model not in (MODEL, GROQ_MODEL, NVIDIA_MODEL, OPENCODE_MODEL):
+    if not _route_applies(model):
         return None
     try:
         import importlib.util
@@ -160,6 +165,7 @@ def _call(prompt: str, model: str, max_tokens: int = 1800, tries: int = 3) -> st
     routed = _route_text(prompt, model, max_tokens)
     if routed is not None:
         return routed
+    route_tried = _route_applies(model)  # it ran and found no lane: asking it again at once would only repeat that
     url, key, extra, name, headers = _provider()
     if name == "groq_api_key" and model == MODEL:
         model = GROQ_MODEL  # the caller used the default; on Groq that name does not exist
@@ -171,7 +177,7 @@ def _call(prompt: str, model: str, max_tokens: int = 1800, tries: int = 3) -> st
         raise RuntimeError(f"{name} is not set")
     body = {"model": model, "messages": [{"role": "user", "content": prompt}],
             "temperature": 0.3, "max_tokens": max(max_tokens, THINKING_TOKENS) if url == ENDPOINT else max_tokens, **extra}
-    last = ""
+    last, fell = "", False
     for attempt in range(tries):
         req = urllib.request.Request(url, data=json.dumps(body).encode(),
                                      headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
@@ -194,17 +200,70 @@ def _call(prompt: str, model: str, max_tokens: int = 1800, tries: int = 3) -> st
             # model on the key) was reached at 198,580, so every render died on 429 while the NVIDIA
             # key sat idle with its own quota. A refused request is a reason to change route, not a
             # reason to stop.
-            if e.code in (401, 402, 403, 429, 500, 502, 503) and name != "NVIDIA_API_KEY":
+            if e.code in (401, 402, 403, 429, 500, 502, 503):
                 try:
-                    return _nvidia(prompt, max_tokens)
-                except Exception as nv:
-                    last = f"HTTP {e.code} and nvidia fallback failed: {nv}"
+                    return _fall_through(prompt, model, max_tokens, name, route_tried)
+                except Exception as other:
+                    last, fell = f"HTTP {e.code} and the other free lanes failed: {other}", True
                 time.sleep(15 * (attempt + 1))
                 continue
         except (urllib.error.URLError, TimeoutError) as e:
             last = f"{type(e).__name__}: {e}"
         time.sleep(4 * (attempt + 1))
-    raise RuntimeError(f"writer model failed: {last}")
+    if fell:  # the refusals above already asked every other lane
+        raise RuntimeError(f"writer model failed: {last}")
+    # Out of tries on the provider itself (a timeout, an empty answer): the other free lanes get one go before the job fails.
+    try:
+        return _fall_through(prompt, model, max_tokens, name, route_tried)
+    except Exception as other:
+        raise RuntimeError(f"writer model failed: {last}; the other free lanes failed: {other}") from None
+
+
+def _post(url: str, key: str, model: str, prompt: str, max_tokens: int, extra: dict, headers: dict,
+          timeout: int = 180) -> str:
+    """One chat-completions call to an OpenAI-format server. Raises on any failure, returns the text otherwise."""
+    body = {"model": model, "messages": [{"role": "user", "content": prompt}], "temperature": 0.3,
+            "max_tokens": max_tokens, **extra}
+    req = urllib.request.Request(url, data=json.dumps(body).encode(),
+                                 headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json", **headers})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        data = json.load(r)
+    text = (data["choices"][0]["message"]["content"] or "").strip()
+    if not text:
+        raise RuntimeError("empty answer")
+    return text
+
+
+def _fall_through(prompt: str, model: str, max_tokens: int, failed: str, route_tried: bool) -> str:
+    """The provider just refused (429, 5xx, a spent key) or timed out: every other free lane is asked, in order, before
+    the job fails. Until 2026-12-17 only NVIDIA was asked, so a day of NVIDIA 429/503 and timeouts failed 6 jobs (HTTP
+    429 and nvidia fallback failed: ...) while the router's other lanes (OpenRouter free, OpenCode GO) sat idle.
+    Order: the free-model router (its lanes are ranked by the lab and it skips the ones in cooldown), NVIDIA, the
+    OpenCode seat, Groq. `failed` is the key name of the provider that refused: it is not asked again. Raises with every
+    lane's reason when none answers, which the queue reads as transient (it retries after 5, 10, 20 minutes)."""
+    errors = []
+    if not route_tried:
+        got = _route_text(prompt, model, max_tokens)
+        if got is not None:
+            return got
+    steps = []
+    if failed != "NVIDIA_API_KEY" and _nvidia_key():
+        steps.append(("nvidia", lambda: _nvidia(prompt, max_tokens)))
+    if failed != "opencode_extraction_key" and _opencode_key():
+        steps.append(("opencode", lambda: _post(OPENCODE_ENDPOINT, _opencode_key(), OPENCODE_MODEL, prompt, max_tokens,
+                                                {"reasoning_effort": "none"},
+                                                {"User-Agent": "veasy-writer", "x-opencode-session": "veasy-writer"})))
+    if failed != "groq_api_key" and _groq_key():
+        steps.append(("groq", lambda: _post(GROQ_ENDPOINT, _groq_key(), GROQ_MODEL, prompt, max_tokens,
+                                            {"reasoning_effort": "none"}, {"User-Agent": "veasy-writer"})))
+    for label, step in steps:
+        try:
+            return step()
+        except urllib.error.HTTPError as e:
+            errors.append(f"{label}: HTTP {e.code}")
+        except Exception as e:  # noqa: BLE001 - one lane failing is the reason to ask the next
+            errors.append(f"{label}: {type(e).__name__}: {str(e)[:80]}")
+    raise RuntimeError("; ".join(errors) or "no other free lane is configured")
 
 
 def _nvidia(prompt: str, max_tokens: int = 1800) -> str:
