@@ -40,7 +40,11 @@ tick_line() {
   .venv/bin/python -m ops.tick_log --run "$RUN_JSON" --daily "$DAILY_JSON" --telegram "${TG_OUT:-}" \
     --since "$TICK_START" >/dev/null 2>&1 || true
 }
-if pgrep -f "tt_shorts.engine queue run" >/dev/null || pgrep -f "tt_shorts.engine render" >/dev/null; then
+# pgrep -f matches the WHOLE command line anywhere, so any process that merely mentions the string (an agent session
+# whose prompt quotes this script, an editor, a `grep`) made the tick take this branch and exit without rendering:
+# the 22:11 +04 tick of 2026-12-17 did exactly that. Anchored: the command line must START with a python running the module.
+BUSY='^[^ ]*python[^ ]* -m tt_shorts\.engine (queue run|render)'
+if pgrep -f "$BUSY" >/dev/null; then
   TG_OUT=$(.venv/bin/python -m ops.telegram_top 2>&1 | tail -1); echo "$TG_OUT"; fb_top
   echo '{"summary": {"busy": true, "attempted": 0}}' > "$RUN_JSON"; tick_line; exit 0
 fi

@@ -178,6 +178,47 @@ class FamilyStyles(unittest.TestCase):
         self.assertFalse([p for p in problems if "family" in p], problems)
 
 
+class SlotLimits(unittest.TestCase):
+    """The texts inside list and object slots are clamped by code (measured: items of 41-48 characters, a pair title of
+    27, a change label of 17 kept failing the repair passes by a character or two)."""
+
+    def clamped(self, scene):
+        d = normalise.Draft.of({"narration": "ტექსტი ტექსტი ტექსტი.", "scenes": [scene]})
+        normalise._clamp_slots(d, [], {})
+        return d.scenes[0]
+
+    def test_steps_items_are_held_to_forty_characters_at_a_word_boundary(self):
+        long = "პირველი ნაბიჯი არის რომ ყველა დოკუმენტი უნდა შემოწმდეს სრულად"
+        out = self.clamped({"type": "steps", "items": [long, "მოკლე", "მეორე ნაბიჯი"]})
+        self.assertLessEqual(len(out["items"][0]), 40)
+        self.assertTrue(long.startswith(out["items"][0]))
+        self.assertEqual(out["items"][1:], ["მოკლე", "მეორე ნაბიჯი"])
+
+    def test_a_pair_title_and_sub_and_a_change_label_have_their_own_limits(self):
+        pair = self.clamped({"type": "pair", "items": [{"title": "ა" * 12 + " " + "ბ" * 14, "sub": "x " * 30},
+                                                      {"title": "მოკლე", "sub": "მოკლე"}]})
+        self.assertLessEqual(len(pair["items"][0]["title"]), 24)
+        self.assertLessEqual(len(pair["items"][0]["sub"]), 48)
+        self.assertEqual(pair["items"][1], {"title": "მოკლე", "sub": "მოკლე"})
+        change = self.clamped({"type": "change", "before": {"label": "ძველი", "value": 1},
+                               "after": {"label": "ა" * 8 + " " + "ბ" * 9, "value": 2}})
+        self.assertLessEqual(len(change["after"]["label"]), 16)
+        self.assertEqual(change["before"], {"label": "ძველი", "value": 1})
+
+    def test_numbers_and_texts_within_the_limit_are_untouched(self):
+        scene = {"type": "compare", "unit": "ლარი", "items": [{"label": "ა" * 20, "value": 5}, {"label": "ბ", "value": 6}]}
+        self.assertEqual(self.clamped(scene)["items"], scene["items"])
+
+    def test_the_whole_normalise_leaves_no_slot_length_problem(self):
+        from tt_shorts import catalog
+        story = {"category": "general", "narration": "ერთი ორი სამი ოთხი ხუთი ექვსი შვიდი რვა ცხრა ათი. ერთი ორი სამი ოთხი ხუთი ექვსი.",
+                 "scenes": [{"type": "hook", "at": "ერთი", "lines": ["ერთი"]},
+                            {"type": "steps", "at": "ერთი ორი სამი ოთხი ხუთი ექვსი",
+                             "items": ["ა" * 20 + " " + "ბ" * 22, "მეორე"]}]}
+        out = normalise.normalise(story, [story["narration"]], {}).story
+        self.assertFalse([p for p in catalog.story_problems(out, "general") if "characters" in p])
+
+
 class SensitiveBeforeTheModel(unittest.TestCase):
     def test_a_story_n5_would_refuse_never_reaches_the_model(self):
         data = {"cluster": {"id": 1, "headline": "ამბავი", "category": "crime", "sources": ["ა"]},

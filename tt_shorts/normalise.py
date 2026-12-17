@@ -784,6 +784,35 @@ def _clamp_texts(d, articles, ctx):
             sc["lines"] = [clamp(x, 24) if isinstance(x, str) else x for x in lines]
 
 
+def _clamp_slots(d, articles, ctx):
+    """The texts inside a scene's list and object slots (steps/points items, a pair's title and sub, a compare's label,
+    a change's before/after label) are clamped to their brush limit at a word boundary, like the scalar ones above.
+    Until 2026-12-17 only scalar fields were: an item of 41-48 characters (limit 40), a pair title of 27 (24), a label
+    of 17 (16) went back to the model, which answered with another one a character too long (5 jobs, all five passes)."""
+    brushes = catalog.load_all() or {}
+    for sc in d.scenes:
+        slots = (brushes.get(str(sc.get("type"))) or {}).get("slots") or {}
+        for name, spec in slots.items():
+            v, of = sc.get(name), (spec or {}).get("of")
+            if not isinstance(spec, dict) or not isinstance(of, dict):
+                continue
+            if spec.get("kind") == "list" and isinstance(v, list):
+                for i, it in enumerate(v):
+                    if "kind" in of and isinstance(it, str) and isinstance(of.get("max"), int):
+                        v[i] = clamp(it, of["max"])
+                    elif isinstance(it, dict):
+                        _clamp_fields(it, of)
+            elif spec.get("kind") == "obj" and isinstance(v, dict):
+                _clamp_fields(v, of)
+
+
+def _clamp_fields(item, of):
+    for field, sub in of.items():
+        if isinstance(sub, dict) and isinstance(sub.get("max"), int) and sub.get("kind") == "text" \
+                and isinstance(item.get(field), str) and len(item[field]) > sub["max"]:
+            item[field] = clamp(item[field], sub["max"])
+
+
 # ---------------------------------------------------------------- repeats
 
 
@@ -1180,7 +1209,7 @@ PASSES = (
     ("surface", _spell_relative_days), ("surface", _ka_forms),
     ("sourced", _drop_unverbatim_quotes), ("sourced", _drop_unsupported),
     ("spoken", _fix_unspoken_names), ("spoken", _fix_say_letters),
-    ("clamp", _fix_long_text), ("clamp", _clamp_texts),
+    ("clamp", _fix_long_text), ("clamp", _clamp_texts), ("clamp", _clamp_slots),
     ("repeats", _fix_repeats),
     ("seat", seat),
     ("marks", _fix_em_marks), ("marks", _fix_sign_verbs), ("marks", _drop_unsaid_stats),
