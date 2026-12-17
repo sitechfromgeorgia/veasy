@@ -61,6 +61,12 @@ from tt_shorts import formats, programs, store
 STATES = ("queued", "writing", "rendering", "done", "held", "failed", "cancelled")
 MAX_TRANSIENT = 3
 BACKOFF_MIN = 5
+# The lane never posts yesterday's news: telegram_top refuses a story older than 18 h (AGE_HOURS) and ops.daily only
+# queues clusters from the last 18 h. A news job still queued after this many hours has waited past its use, so it is
+# retired instead of rendered (2026-12-15..17: 16 jobs from 2026-12-14 were still queued, and 2 of every 2 h tick went
+# on the oldest of them first). TT_QUEUE_STALE_HOURS=0 turns it off.
+STALE_HOURS = float(os.environ.get("TT_QUEUE_STALE_HOURS", "18"))
+STALE_CLASS = "stale"
 
 SCHEMA = """
 create table if not exists jobs(
@@ -169,6 +175,13 @@ def add(brand=None, source=None, ref=None, fmt=None, overrides=None, story=None,
     held = bool(data and (data.get("private") is True or data.get("visibility") == "private"))
     with _conn() as con:
         old = con.execute("select * from jobs where id=?", (jid,)).fetchone()
+        if old and old["state"] == "cancelled" and old["error_class"] == STALE_CLASS and not held:
+            # retired as stale, and the same story is asked for again (it is fresh news once more): same job, new clock
+            con.execute("update jobs set state='queued', error=null, error_class=null, attempts=0, not_before=0, "
+                        "priority=?, created=?, updated=? where id=?", (priority, now(), now(), jid))
+            store.log("queued", job=jid, brand=brand, program=program, source=source, ref=str(ref), format=fmt,
+                      again="stale")
+            return _row(con.execute("select * from jobs where id=?", (jid,)).fetchone()), True
         if old:
             return _row(old), False
         con.execute("insert into jobs(id,name,brand,source,ref,format,overrides,story,state,priority,created,updated,"
@@ -239,8 +252,11 @@ def _claim():
     race, so two workers can run side by side without ever writing the same story."""
     with _conn() as con:
         for _ in range(6):
-            r = con.execute("select * from jobs where state='queued' and not_before<=? order by priority desc, created "
-                            "limit 1", (time.time(),)).fetchone()
+            # Newest first within a priority. Priority is a story's rank inside ITS batch (ops.daily: 12 down to 1), so
+            # with "oldest first" the rank-12 job of every batch since the last good tick came before this tick's own
+            # rank-12 job: the lane rendered the stalest news first and the fresh batch waited behind it.
+            r = con.execute("select * from jobs where state='queued' and not_before<=? order by priority desc, "
+                            "created desc, id limit 1", (time.time(),)).fetchone()
             if not r:
                 return None
             cur = con.execute("update jobs set state=?, attempts=attempts+1, updated=? where id=? and state='queued'",
@@ -502,21 +518,73 @@ def reap(now_ts=None, stale=None):
     return {"requeued": requeued, "failed": failed}
 
 
-def run(max_jobs=5, engine="gemini"):
-    """Process up to max_jobs queued jobs, one at a time; returns what happened. Another worker running -> busy."""
-    import contextlib
+def retire_stale(now_ts=None, hours=None):
+    """Retire the news jobs (source tbilisi-today) that have waited longer than `hours` in the queue: state cancelled,
+    error_class stale. Never touches a job that is writing or rendering, a held one, or a program that is not made of
+    today's clusters (the digest, law, explainers). -> the retired job ids, oldest first."""
+    hours = STALE_HOURS if hours is None else hours
+    if not hours or hours <= 0:
+        return []
+    t = now_ts if now_ts is not None else dt.datetime.now(dt.timezone.utc).timestamp()
+    cutoff = dt.datetime.fromtimestamp(t - hours * 3600, dt.timezone.utc).isoformat(timespec="seconds")
+    retired = []
+    con = db()
+    try:
+        for r in con.execute("select id, created from jobs where state='queued' and source='tbilisi-today' "
+                             "and created<=? order by created", (cutoff,)).fetchall():
+            age = (t - dt.datetime.fromisoformat(r["created"]).timestamp()) / 3600
+            con.execute("update jobs set state='cancelled', error_class=?, error=?, updated=? where id=? and state='queued'",
+                        (STALE_CLASS, f"stale: queued {age:.0f} h ago, past the {hours:g} h the lane posts news for; "
+                                      "never rendered", now(), r["id"]))
+            retired.append(r["id"])
+        con.commit()
+    finally:
+        con.close()
+    if retired:
+        store.log("stale", jobs=retired[:40], count=len(retired), hours=hours)
+    return retired
+
+
+def summarize(processed, counts_now, retired=(), started=None, finished=None, busy=False):
+    """One tick's numbers: how many were queued and attempted, and how each attempt ended. `retry` is an attempt that
+    went back to the queue (a transient failure, with its backoff)."""
+    ended = {"done": 0, "held": 0, "failed": 0, "queued": 0}
+    for j in processed:
+        ended[j.get("state") if j.get("state") in ended else "failed"] += 1
+    return {"busy": bool(busy), "queued": counts_now.get("queued", 0), "attempted": len(processed),
+            "done": ended["done"], "held": ended["held"], "failed": ended["failed"], "retry": ended["queued"],
+            "stale": len(retired), "seconds": round((finished - started)) if started and finished else None}
+
+
+def run(max_jobs=5, engine="gemini", budget_s=None, target_done=None):
+    """Process up to max_jobs queued jobs, one at a time; returns what happened. Another worker running -> busy.
+
+    budget_s: no new job starts once this many seconds have passed (a job that started finishes), so a tick that is
+    given an hour of rendering takes the hour and no more. target_done: stop after this many videos passed (the day
+    only posts so many). Both default to off (the old behaviour: max_jobs and nothing else). Jobs queued longer than
+    STALE_HOURS are retired first, never rendered."""
+    started = time.time()
     gate = contextlib.nullcontext(True) if os.environ.get("TT_QUEUE_PARALLEL") == "1" else _lock()
     with gate as mine:
         if not mine:
-            return {"busy": True, "processed": []}
+            return {"busy": True, "processed": [], "summary": summarize([], counts(), busy=True)}
         reaped = reap()
+        retired = retire_stale()
         processed = []
         for _ in range(max_jobs):
+            if budget_s and processed and time.time() - started >= budget_s:
+                break
+            if target_done and sum(1 for j in processed if j.get("state") == "done") >= target_done:
+                break
             job = _claim()
             if not job:
                 break
             processed.append({k: v for k, v in process(job, engine).items() if k in ("id", "name", "state", "error")})
-        out = {"busy": False, "processed": processed, "counts": counts()}
+        now_counts = counts()
+        out = {"busy": False, "processed": processed, "counts": now_counts,
+               "summary": summarize(processed, now_counts, retired, started, time.time())}
+        if retired:
+            out["stale"] = retired
         if reaped["requeued"] or reaped["failed"]:
             out["reaped"] = reaped
         return out

@@ -1172,7 +1172,8 @@ def queue_cmd(a):
     if a.action == "list":
         return out({"counts": queue.counts(), "jobs": queue.listing(a.state, a.limit)})
     if a.action == "run":
-        return out(queue.run(a.max, a.engine))
+        return out(queue.run(a.max, a.engine, budget_s=(a.budget_min * 60 if a.budget_min else None),
+                             target_done=a.target_done))
     if not a.id:
         return out({"problems": [f"queue {a.action} needs a job id"]}, 2)
     job = {"show": queue.get, "retry": queue.retry, "cancel": queue.cancel, "approve": queue.approve,
@@ -1510,6 +1511,9 @@ def main(argv=None):
     qp.add_argument("--state", choices=queue_states())
     qp.add_argument("--limit", type=int, default=50)
     qp.add_argument("--max", type=int, default=5, help="run: jobs to process this time")
+    qp.add_argument("--budget-min", type=float, default=0, help="run: start no new job after this many minutes "
+                    "(0: no time budget)")
+    qp.add_argument("--target-done", type=int, default=0, help="run: stop after this many videos passed QA (0: no target)")
     qp.add_argument("--engine", default="gemini", choices=["gemini", "edge", "silent"])
     g = sub.add_parser("gc")
     g.add_argument("--dry-run", action="store_true")

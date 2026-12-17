@@ -45,6 +45,20 @@ def look_for(category: str, index: int) -> str:
     return options[index % len(options)]
 
 
+GIVE_UP_AFTER = 2  # a cluster whose videos failed this many times is not tried again: the writer answered it twice
+
+
+def given_up(jobs, limit=GIVE_UP_AFTER):
+    """Refs of tbilisi-today clusters with `limit` failed jobs (any look): a story the writer keeps failing on (it
+    failed 'the first scene must be a hook', 'motion still' ... twice) is skipped, not re-queued every tick under
+    another look. Measured 2026-12-14..17: 4 clusters failed twice, 8 attempts of a 2-attempt-a-tick lane."""
+    n = {}
+    for j in jobs:
+        if j.get("source") == "tbilisi-today" and j.get("state") == "failed":
+            n[str(j["ref"])] = n.get(str(j["ref"]), 0) + 1
+    return {ref for ref, k in n.items() if k >= limit}
+
+
 def scores():
     try:
         return json.loads(SIG.read_text(encoding="utf-8")).get("scores", {})
@@ -93,8 +107,9 @@ def main(argv=None):
     # forever: 338 renders failed on the writer's spent OpenRouter key (2026-11-07), and every one of
     # those clusters stayed invisible to the picker even after the key was fixed.
     SEEN_STATES = {"queued", "writing", "rendering", "done", "held"}
-    seen = [j["ref"] for j in queue.listing(limit=1000)
-            if j["source"] == "tbilisi-today" and j.get("state") in SEEN_STATES]
+    jobs = queue.listing(limit=1000)
+    seen = [j["ref"] for j in jobs if j["source"] == "tbilisi-today" and j.get("state") in SEEN_STATES]
+    seen += sorted(given_up(jobs))
     picks = tbilisi_today.candidates(a.hours, a.limit, seen=seen, scores=scores())
     out = {"picks": [{"id": c["id"], "category": c["category"], "sources": c["source_count"],
                       "headline": c["headline"][:80]} for c in picks]}
