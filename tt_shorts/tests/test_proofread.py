@@ -172,6 +172,11 @@ class AgyFailClosedTest(unittest.TestCase):
         from tt_shorts import reader
         self.reader = reader
         self._backend = reader._LAST_BACKEND
+        # These tests are about which models are asked and in what order: one call each. The retry has its own tests
+        # (tests/test_agy_reader.py) and must not sleep here.
+        for p in (mock.patch.object(proofread, "TRIES", 1), mock.patch.object(proofread, "_sleep", lambda s: None)):
+            p.start()
+            self.addCleanup(p.stop)
 
     def tearDown(self):
         self.reader._LAST_BACKEND = self._backend

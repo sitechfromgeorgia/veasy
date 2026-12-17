@@ -102,7 +102,9 @@ def agy_env() -> dict:
 
 def _why(text: str, n: int = 160) -> str:
     """The first meaningful lines of an agy stderr/stdout, flattened, for the hold reason."""
-    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip() and not ln.lstrip().startswith("I1")]
+    if not isinstance(text, str):
+        return ""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("I1")]
     return " | ".join(lines)[:n]
 
 
@@ -162,9 +164,10 @@ def _agy(prompt: str, *, model: str | None = None, json_out: bool = False,
     except OSError as e:
         _set_error(f"{type(e).__name__}: {e}")
         return ""
-    if p.returncode != 0 or not (p.stdout or "").strip():
+    rc = p.returncode if isinstance(p.returncode, int) else 0
+    if rc != 0 or not isinstance(p.stdout, str) or not p.stdout.strip():
         # What agy said about why: the first lines of stderr (e.g. "$HOME is not defined"), never the prompt.
-        _set_error(f"exit {p.returncode}: {_why(p.stderr) or _why(p.stdout) or 'no output'}")
+        _set_error(f"exit {rc}: {_why(p.stderr) or _why(p.stdout) or 'no output'}")
     if json_out or schema is not None:
         status = ""
         for line in (p.stdout or "").splitlines():
