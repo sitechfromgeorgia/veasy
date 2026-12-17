@@ -129,6 +129,22 @@ class FakeKaeasy(unittest.TestCase):
         self.assertIn("მიიღო", brief)
         self.assertNotIn("## Language", brief)
 
+    def test_writer_brief_prefers_the_plugin_card_when_it_has_one(self):
+        d = pathlib.Path(os.environ["KAEASY_DIR"])
+        (d / "prompt.py").write_text("def writer_card(limit=15, max_chars=2500):\n    return 'CARD %s' % limit\n")
+        try:
+            kaeasy.reset()
+            self.assertEqual(kaeasy.prompt_block(7), "CARD 7")
+            (d / "prompt.py").write_text("def writer_card(limit=15, max_chars=2500):\n    return ''\n")
+            kaeasy.reset()
+            self.assertIn("1. Rule one.", kaeasy.prompt_block())      # an empty card falls back to the old brief
+            (d / "prompt.py").write_text("def writer_card(limit=15, max_chars=2500):\n    raise RuntimeError('x')\n")
+            kaeasy.reset()
+            self.assertIn("1. Rule one.", kaeasy.prompt_block())      # a raising card too
+        finally:
+            (d / "prompt.py").unlink()
+            kaeasy.reset()
+
     def test_editor_fixes_are_learned_as_short_phrases(self):
         before = "კომპანიამ გააკეთა გადაწყვეტილება და სამი ახალი სერვისი გამოუშვა დღეს."
         after = "კომპანიამ მიიღო გადაწყვეტილება და სამი ახალი სერვისი გამოუშვა დღეს."

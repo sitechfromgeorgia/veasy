@@ -174,7 +174,21 @@ def mistakes(limit=15):
 
 
 def prompt_block(limit=15):
-    """What the writer model reads before writing (free: no model call, no network)."""
+    """What the writer model reads before writing (free: no model call, no network).
+
+    KAeasy owns the card (kaeasy/prompt.py, `writer_card`: the same ten rules and learned pairs, bounded and shared
+    with every other project). When the plugin has it, that is the answer; an older kaeasy without prompt.py is
+    built here exactly as before, so this works before and after the plugin is updated.
+    """
+    prompt = _load("prompt")
+    if prompt is not None:
+        try:
+            card = prompt.writer_card(limit)
+        except Exception as e:  # noqa: BLE001
+            print(f"kaeasy: writer_card failed: {e}", file=sys.stderr)
+            card = ""
+        if card:
+            return card
     parts = []
     rules = ten_rules()
     if rules:
