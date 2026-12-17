@@ -13,7 +13,8 @@ normalize_ka.segments(narration, [at...]) == cuts: the one splitter the checks u
 
 One round runs every pass in PASSES, in order:
 
-  shape    _fix_change_scenes, _fix_schema_gaps, _fix_first_scene    every scene has its brush's shape; a hook opens
+  shape    _fix_change_scenes, _fix_schema_gaps, _fix_first_scene,   every scene has its brush's shape; a hook opens;
+           _fix_family_enums                                          no style its family never uses
   media    _drop_pictograms, _drop_unknown_icons                     N10 (family), every icon resolves
   surface  _no_dashes, _fix_separators, _drop_stray_latin,           K12, K21, K19, N4 and the known wrong forms, on
            _spell_relative_days, _ka_forms                           the narration's slices and every text field
@@ -347,6 +348,24 @@ def _fix_schema_gaps(d, articles, ctx):
                 d.drop(i)
                 continue
         i += 1
+
+
+def _fix_family_enums(d, articles, ctx):
+    """A style the story's family never uses (catalog.family_problems: a stat's "flap" for politics or crime) is a
+    presentation choice with no fact in it: the brush's first allowed value takes its place. Measured 2026-12-14..17:
+    "style 'flap' is not used for the crime family" failed 4 repair passes in a row, because the model reaches for the
+    split-flap board by habit and the prompt already says never."""
+    from tt_shorts import meta
+    family = meta.family(d.story.get("category", ""))
+    brushes = catalog.load_all()
+    for sc in d.scenes:
+        b = brushes.get(sc.get("type"))
+        for name, spec in ((b or {}).get("slots") or {}).items():
+            deny = spec.get("deny") or {}
+            if spec.get("kind") == "enum" and family in deny.get(sc.get(name), []):
+                allowed = [v for v in spec["values"] if family not in deny.get(v, [])]
+                if allowed:
+                    sc[name] = allowed[0]
 
 
 # Georgian has no hyphenation, so a broken head has to be typeset by hand: a line that holds one word leaves a
@@ -1155,7 +1174,7 @@ def _drop_unsaid_stats(d, articles, ctx):
 
 
 PASSES = (
-    ("shape", _fix_change_scenes), ("shape", _fix_schema_gaps), ("shape", _fix_first_scene),
+    ("shape", _fix_change_scenes), ("shape", _fix_schema_gaps), ("shape", _fix_first_scene), ("shape", _fix_family_enums),
     ("media", _drop_pictograms), ("media", _drop_unknown_icons),
     ("surface", _no_dashes), ("surface", _fix_separators), ("surface", _drop_stray_latin),
     ("surface", _spell_relative_days), ("surface", _ka_forms),

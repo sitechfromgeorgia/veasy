@@ -288,8 +288,27 @@ def _nvidia(prompt: str, max_tokens: int = 1800) -> str:
     return (data["choices"][0]["message"]["content"] or "").strip()
 
 
-def _object(text: str) -> dict:
-    """The last JSON object in the answer (models often narrate before the JSON)."""
+def _still_hint(problems: list[str]) -> str:
+    """"motion still" is the rule that sends the most stories back (about 150 of 417 failed passes, 2026-12-14..17) and
+    the one the repair answered worst: the message says "split it, or give it less narration" and the model gave a
+    shorter sentence in the same four scenes. A scene is still when its part of the narration runs past about 12 words
+    (5 s of voice); the cure that works is another scene, so the repair says so with the numbers."""
+    stills = [p for p in problems if p.startswith("motion still")]
+    if not stills:
+        return ""
+    return ("მოძრაობის წესი: სცენა 5 წამზე მეტხანს უმოძრაოდ დგას, როცა მისი ნარაცია დაახლოებით 12 სიტყვაზე გრძელია. "
+            f"დაზიანებული სცენებია: {len(stills)}. გაყავი გრძელი სცენის ნარაცია ორ ან სამ ახალ სცენად (მენიუს სხვა ტიპით, "
+            "მაგ. sign, points, pair, stat), რომ თითოეულს მაქსიმუმ 12 სიტყვა ჰქონდეს; ახალი სცენის \"at\" ამ ნაწილის "
+            "პირველი სიტყვებია. ფაქტი არ დაამატო და ნარაცია არ შეცვალო, მხოლოდ სცენები დაამატე.\n")
+
+
+def _object(text: str, keys: tuple = ()) -> dict:
+    """The first JSON object in the answer that parses (models often narrate before the JSON). keys: the keys it must
+    have, else it is not the object asked for and the search goes on or fails.
+
+    Without `keys` a story whose JSON was malformed (an unescaped quote, a cut-off answer) came back as the first
+    OBJECT INSIDE it that did parse: its "say" lexicon. That passed every check as a story with no narration and no
+    scenes, and failed later as "story: the first scene must be a hook" with no repair pass (5 jobs, 2026-12-14..17)."""
     text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
     start = text.find("{")
     while start != -1:
@@ -301,11 +320,32 @@ def _object(text: str) -> dict:
                 depth -= 1
                 if depth == 0:
                     try:
-                        return json.loads(text[start:i + 1])
+                        found = json.loads(text[start:i + 1])
                     except json.JSONDecodeError:
                         break
+                    if isinstance(found, dict) and all(k in found for k in keys):
+                        return found
+                    break
         start = text.find("{", start + 1)
-    raise ValueError("no JSON object in the model answer")
+    raise ValueError("no JSON object in the model answer" + (f" with {', '.join(keys)}" if keys else ""))
+
+
+STORY_KEYS = ("narration", "scenes")
+
+
+def _empty_problems(story: dict) -> list[str]:
+    """A story with no words or no scenes is not a story, and no other check says so (they find nothing wrong in nothing)."""
+    if not str(story.get("narration") or "").strip() or not story.get("scenes"):
+        return ["story: the answer has no narration or no scenes: return the whole story as one JSON object"]
+    return []
+
+
+def _story(text: str) -> dict:
+    """The writer's story object: it must carry the narration and the scenes (see _object)."""
+    story = _object(text, STORY_KEYS)
+    if not isinstance(story.get("scenes"), list):
+        raise ValueError("no JSON object in the model answer with a scenes list")
+    return story
 
 
 def drawing() -> bool:
@@ -568,15 +608,16 @@ def write(cluster: dict, articles: list[str], model: str | None = None, repairs:
         else:
             model = MODEL
     prompt_of = make_prompt or (lambda c, a, av: _prompt(c, a, av, mistakes, director, facts, extra, extra_types))
-    checks_of = run_checks or _checks
+    base_checks = run_checks or _checks
+    checks_of = lambda st, a, c: _empty_problems(st) + base_checks(st, a, c)  # noqa: E731
     ctx = {"cluster": cluster, "director": director, "facts": facts}  # normalise: the director's gates bind its cuts
     first = prompt_of(cluster, articles, avoid)
     try:
-        story = _object(_call(first, model))
+        story = _story(_call(first, model))
     except ValueError:
         # The writer sometimes answers in prose with no JSON at all (deepseek-flash did on 2026-11-08
         # and cost a whole render). One strict retry is far cheaper than a failed job.
-        story = _object(_call(first + "\n\nდააბრუნე მხოლოდ JSON ობიექტი, ყოველგვარი ტექსტის გარეშე.", model))
+        story = _story(_call(first + "\n\nდააბრუნე მხოლოდ JSON ობიექტი, ყოველგვარი ტექსტის გარეშე.", model))
     story.pop("sources", None)
     story.pop("date", None)
     story.pop("director", None)  # code assigns it (directors.py), like the date
@@ -606,8 +647,12 @@ def write(cluster: dict, articles: list[str], model: str | None = None, repairs:
                + "არასდროს გამოიყენო გრძელი ან საშუალო ტირე (—, –), არც სათაურში და არც ტექსტში: "
                + "დაწერე მძიმე, ორწერტილი ან დეფისი. "
                + "სცენის items-ის თითოეული ელემენტი მაქსიმუმ 40 სიმბოლოა.\n"
+               + _still_hint(problems)
                + "დააბრუნე სრული გასწორებული JSON მხოლოდ.")
-        story = _object(_call(fix, model))
+        try:
+            story = _story(_call(fix, model))
+        except ValueError:  # the repair came back as prose or cut-off JSON: one strict ask, like the first pass
+            story = _story(_call(fix + "\n\nდააბრუნე მხოლოდ JSON ობიექტი, ყოველგვარი ტექსტის გარეშე.", model))
         story.pop("sources", None)
         story.pop("date", None)
         story.pop("director", None)

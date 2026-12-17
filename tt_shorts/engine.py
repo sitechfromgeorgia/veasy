@@ -891,6 +891,12 @@ def write_story(source, ref, brand=packs.DEFAULT, out_path=None, program=None, d
     source = source or prog["sources"][0]
     programs.check_source(prog, source)  # and a source the program doesn't take
     data = src.fetch(source, ref)
+    if prog["name"] == programs.DEFAULT:  # N5 reads the sources: a story that will fail it is skipped before any model call
+        hits = news_check.sensitive([a for a in data["articles"] if isinstance(a, str)])
+        if hits:  # (measured 2026-12-16: 5 writer calls, about 4 minutes, then "N5: sensitive story (არასრულწლოვან)")
+            msg = f"N5: sensitive story ({', '.join(hits)}): skip it"
+            failures.record(brand, "write", [msg])
+            raise writer.ChecksFailed([msg])
     remember = lambda found: failures.record(brand, "write", found)  # noqa: E731
     category = prog.get("category") or data["cluster"].get("category", "")
     found = directors.facts(data["articles"], category, packs.load(brand), data["cluster"])

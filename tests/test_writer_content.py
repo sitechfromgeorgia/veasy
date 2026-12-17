@@ -1,0 +1,145 @@
+"""The writer's recurring content failures, settled in code (VL lane, 2026-12-17).
+
+Measured 2026-12-14..17 over 25 stories that failed their checks: every one spent all five passes (the first and four
+repairs) and none was saved by the 2nd..4th repair; the three that were saved needed exactly one. The causes that came
+back on every pass were not the model's judgement but things code can settle:
+  - a story whose JSON was malformed came back as the first object inside it (its "say" lexicon): no narration, no
+    scenes, "story: the first scene must be a hook" with no repair (5 stories);
+  - a stat's style 'flap' in the crime family (4 passes in a row; the brush's own rule says never);
+  - a story N5 would refuse after reading the articles: 5 model calls before the same refusal."""
+import json
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+from tt_shorts import engine, normalise, writer
+
+SAY = {"VASP": "ვასპი", "Shelbit": "შელბიტი", "IRGC": "აი არ ჯი სი"}
+STORY = {"narration": "ხიდი გაიხსნა.", "scenes": [{"type": "hook", "at": "ხიდი", "lines": ["ხიდი"]}], "say": SAY}
+
+
+class ObjectOfTheAnswer(unittest.TestCase):
+    def test_malformed_story_json_is_not_mistaken_for_the_say_map_inside_it(self):
+        # an unescaped quote breaks the outer object; the inner "say" object still parses on its own
+        broken = '{"narration": "ის თქვა "გამარჯობა" და წავიდა", "scenes": [], "say": {"VASP": "ვასპი"}}'
+        with self.assertRaises(ValueError):
+            writer._story(broken)
+        self.assertEqual(writer._object(broken), {"VASP": "ვასპი"})  # the old behaviour, still there without `keys`
+
+    def test_a_good_story_after_prose_and_fences_is_found(self):
+        answer = "აი შედეგი:\n```json\n" + json.dumps(STORY, ensure_ascii=False) + "\n```"
+        self.assertEqual(writer._story(answer)["narration"], "ხიდი გაიხსნა.")
+
+    def test_a_story_without_a_scenes_list_is_refused(self):
+        with self.assertRaises(ValueError):
+            writer._story('{"narration": "x", "scenes": "none"}')
+        with self.assertRaises(ValueError):
+            writer._story("no json here")
+
+    def test_an_empty_story_is_a_problem_the_repair_loop_sees(self):
+        self.assertEqual(len(writer._empty_problems({"narration": "", "scenes": []})), 1)
+        self.assertEqual(len(writer._empty_problems({"narration": "ტექსტი", "scenes": []})), 1)
+        self.assertEqual(writer._empty_problems(STORY), [])
+
+    def test_a_broken_repair_answer_is_asked_once_more_before_the_job_fails(self):
+        """The first pass already had a strict retry; the repair passes now have it too."""
+        broken, good = '{"narration": "ის თქვა "x" და", "scenes": []}', json.dumps(STORY, ensure_ascii=False)
+        calls = []
+
+        def call(prompt, model, *a, **k):
+            calls.append(prompt)
+            return answers[min(len(calls), len(answers)) - 1]
+        # first pass: one broken answer, one strict retry that works; then the checks (stubbed) fail once, the
+        # repair answer is broken, its strict retry works
+        answers = [broken, good, broken, good]
+        checks = iter([["K1: something"], []])
+        with mock.patch.object(writer, "_call", call), mock.patch.object(writer, "_edit", return_value=None), \
+                mock.patch.dict(os.environ, {"TT_PROOFREAD": "0"}):
+            story = writer.write({"id": 1, "category": "general"}, ["ხიდი გაიხსნა."], run_checks=lambda s, a, c: next(checks))
+        strict = "დააბრუნე მხოლოდ JSON ობიექტი, ყოველგვარი ტექსტის გარეშე."
+        self.assertTrue(calls[1].endswith(strict))  # the first pass's strict ask
+        self.assertIn("წინა პასუხი უარყოფილია", calls[2])  # the repair
+        self.assertTrue(calls[3].endswith(strict))  # and the repair's strict ask
+        self.assertEqual(story["id"], 1)
+
+
+class StillHint(unittest.TestCase):
+    def test_a_repair_for_motion_still_says_to_add_scenes_with_the_numbers(self):
+        hint = writer._still_hint(["N2: number 4 is not in any source article",
+                                   "motion still: scene 1 (draw): nothing changes for 7.2 s after it settles (at most 5 s)",
+                                   "motion still: scene 2 (pair): nothing changes for 12.1 s after it settles"])
+        self.assertIn("12 სიტყვა", hint)
+        self.assertIn("დაზიანებული სცენებია: 2", hint)
+        self.assertTrue(hint.endswith("\n"))
+
+    def test_other_problems_get_no_hint(self):
+        self.assertEqual(writer._still_hint(["K14: scene 3", "N2: number 4"]), "")
+        self.assertEqual(writer._still_hint([]), "")
+
+    def test_the_repair_prompt_carries_it(self):
+        good = json.dumps(STORY, ensure_ascii=False)
+        calls = []
+
+        def call(prompt, model, *a, **k):
+            calls.append(prompt)
+            return good
+        checks = iter([["motion still: scene 1 (draw): nothing changes for 7.2 s after it settles (at most 5 s)"], []])
+        with mock.patch.object(writer, "_call", call), mock.patch.object(writer, "_edit", return_value=None), \
+                mock.patch.dict(os.environ, {"TT_PROOFREAD": "0"}):
+            writer.write({"id": 1, "category": "general"}, ["ხიდი გაიხსნა."], run_checks=lambda s, a, c: next(checks))
+        self.assertIn("მოძრაობის წესი", calls[1])
+        self.assertNotIn("მოძრაობის წესი", calls[0])
+
+
+class FamilyStyles(unittest.TestCase):
+    def story(self, category, style):
+        return {"category": category, "narration": "დანაშაულის სტატისტიკა გაიზარდა 12 პროცენტით ბოლო წელს.",
+                "scenes": [{"type": "hook", "at": "დანაშაულის", "lines": ["დანაშაული"]},
+                           {"type": "stat", "at": "გაიზარდა", "value": 12, "label": "პროცენტით", "style": style}]}
+
+    def styles(self, category, style):
+        d = normalise.Draft.of(self.story(category, style))
+        normalise._fix_family_enums(d, [], {})
+        return d.scenes[1].get("style")
+
+    def test_flap_is_swapped_for_the_first_allowed_style_in_the_crime_family(self):
+        self.assertEqual(self.styles("crime", "flap"), "count")
+
+    def test_flap_is_swapped_in_politics_too(self):
+        self.assertEqual(self.styles("politics", "flap"), "count")
+
+    def test_a_style_the_family_allows_is_left_alone(self):
+        self.assertEqual(self.styles("crime", "wheel"), "wheel")
+        self.assertEqual(self.styles("economy", "flap"), "flap")
+
+    def test_a_scene_with_no_style_is_left_without_one(self):
+        d = normalise.Draft.of(self.story("crime", None))
+        del d.scenes[1]["style"]
+        normalise._fix_family_enums(d, [], {})
+        self.assertNotIn("style", d.scenes[1])
+
+    def test_the_whole_normalise_leaves_no_family_problem_behind(self):
+        from tt_shorts import catalog, meta
+        story = self.story("crime", "flap")
+        out = normalise.normalise(story, ["დანაშაულის სტატისტიკა გაიზარდა 12 პროცენტით ბოლო წელს."], {}).story
+        problems = catalog.story_problems(out, meta.family("crime"))
+        self.assertFalse([p for p in problems if "family" in p], problems)
+
+
+class SensitiveBeforeTheModel(unittest.TestCase):
+    def test_a_story_n5_would_refuse_never_reaches_the_model(self):
+        data = {"cluster": {"id": 1, "headline": "ამბავი", "category": "crime", "sources": ["ა"]},
+                "articles": ["არასრულწლოვანი დააკავეს ქურდობის ბრალდებით."]}
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"VEASY_HOME": home}), \
+                mock.patch("tt_shorts.sources.fetch", return_value=data), \
+                mock.patch.object(writer, "_call", side_effect=AssertionError("the model was asked")):
+            with self.assertRaises(writer.ChecksFailed) as cm:
+                engine.write_story("tbilisi-today", 1, "tbilisi-today")
+        self.assertIn("N5: sensitive story", cm.exception.problems[0])
+        from tt_shorts import queue
+        self.assertEqual(queue.classify(cm.exception), "content")
+
+
+if __name__ == "__main__":
+    unittest.main()
