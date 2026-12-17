@@ -5,6 +5,7 @@ selection: 4+ outlets, fresh, category caps, sensitive stories skipped, no repea
 """
 import json
 import os
+import urllib.parse
 import urllib.request
 
 from tt_shorts import news_check
@@ -24,15 +25,42 @@ def _env(name):
     return value
 
 
+CF_API = "https://api.cloudflare.com/client/v4"
+PROFILE_ENV = "/root/.hermes/profiles/tbilisi/.env"
+
+
+def d1_base():
+    """D1 REST base URL. Since the 2026-12-16 cutover tbilisi.today's database lives on the VPS and tt-core serves the
+    same REST shape on loopback (TT_D1_API_BASE, from the process env or the tbilisi profile .env). The Cloudflare D1
+    is frozen history: reading it made every tick from 2026-12-16 20:14 answer "no_candidates" and post nothing.
+    The Cloudflare API stays the fallback only when no base is configured anywhere."""
+    v = os.environ.get("TT_D1_API_BASE", "").strip()
+    if not v:
+        try:
+            for ln in open(os.environ.get("TT_PROFILE_ENV", PROFILE_ENV), encoding="utf-8"):
+                ln = ln.strip()
+                if ln.startswith("export "):
+                    ln = ln[7:].strip()
+                if ln.startswith("TT_D1_API_BASE="):
+                    v = ln.split("=", 1)[1].strip().strip("'\"")
+        except OSError:
+            pass
+    return (v or CF_API).rstrip("/")
+
+
 def d1(sql, params=None):
     acct, tok, db = _env("CLOUDFLARE_ACCOUNT_ID"), _env("CLOUDFLARE_API_TOKEN"), _env("TT_D1_DATABASE_ID")
     body = {"sql": sql}
     if params:
         body["params"] = params
-    req = urllib.request.Request(f"https://api.cloudflare.com/client/v4/accounts/{acct}/d1/database/{db}/query",
+    base = d1_base()
+    req = urllib.request.Request(f"{base}/accounts/{acct}/d1/database/{db}/query",
                                  data=json.dumps(body).encode(),
                                  headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=90) as r:
+    # the loopback shim must never go through an HTTP proxy from the environment
+    local = urllib.parse.urlsplit(base).hostname in ("127.0.0.1", "localhost", "::1")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({})) if local else urllib.request.build_opener()
+    with opener.open(req, timeout=90) as r:
         data = json.load(r)
     if not data.get("success"):
         raise RuntimeError(f"D1: {data.get('errors')}")
