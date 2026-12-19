@@ -96,7 +96,9 @@ SCHEMA = {
         "screen": {"type": "array", "items": {"type": "object", "properties": {
             "id": {"type": "string"}, "text": {"type": "string"}}, "required": ["id", "text"]}},
         "notes": {"type": "array", "items": {"type": "object", "properties": {
-            "wrong": {"type": "string"}, "right": {"type": "string"}, "why": {"type": "string"}},
+            "wrong": {"type": "string"}, "right": {"type": "string"}, "why": {"type": "string"},
+            "kind": {"type": "string", "enum": ["case", "verb", "agreement", "postposition", "word_order", "calque",
+                                                "lexical", "punctuation", "style", "other"]}},
             "required": ["wrong", "right"]}},
     },
     "required": ["narration", "screen", "notes"],
@@ -124,7 +126,8 @@ Make every sentence grammatical, natural, neutral Georgian news language that sa
 - If a text is already correct, return it unchanged.
 List each correction in "notes" as {{"wrong": the wrong span copied exactly from the text together with the word
 that governs it (2-5 words, e.g. „ბრალდებულმა 690 000 ლარი დაიფარა“), "right": its corrected form, "why": one short
-reason in Georgian}}. Return only the JSON object."""
+reason in Georgian, "kind": one of case, verb, agreement, postposition, word_order, calque, lexical, punctuation,
+style, other}}. Return only the JSON object."""
 
 
 def build_prompt(story: dict, articles: list[str], problems: list[str] | None = None) -> tuple[str, list[str], list]:

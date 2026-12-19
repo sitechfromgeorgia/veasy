@@ -263,8 +263,10 @@ def learn_notes(notes, reader="agy", limit=8):
         if any(ch.isdigit() for ch in wrong + right) or _ending_only(wrong, right):
             continue
         why = str(note.get("why") or "").strip() or "ვიდეოს საბოლოო რედაქტორის ჩასწორება"
+        # kaeasy's own categories (memory.CATEGORIES); anything else is stored as "other" by memory.learn itself
+        kind = str(note.get("kind") or "").strip() or "other"
         try:
-            saved.append(mem.learn(wrong, right, reason=f"{why[:160]} ({reader})", category="grammar", agent=AGENT))
+            saved.append(mem.learn(wrong, right, reason=f"{why[:160]} ({reader})", category=kind, agent=AGENT))
         except Exception as e:  # noqa: BLE001 - a lesson never fails a story
             print(f"kaeasy: learn failed: {e}", file=sys.stderr)
     return saved

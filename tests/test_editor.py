@@ -358,7 +358,7 @@ class LearnNotes(unittest.TestCase):
             def learn(wrong, right, reason="", category="", agent=""):
                 rows.append({"wrong": wrong, "right": right, "reason": reason, "category": category})
                 return rows[-1]
-        notes = [{"wrong": "დაიფარა", "right": "დაეუფლა", "why": "მნიშვნელობა"},
+        notes = [{"wrong": "დაიფარა", "right": "დაეუფლა", "why": "მნიშვნელობა", "kind": "lexical"},
                  {"wrong": "690 000 ლარი", "right": "690 000 ლარს", "why": "ბრუნვა"},  # a number is a fact
                  {"wrong": "ერთი ორი სამი ოთხი ხუთი ექვსი", "right": "x", "why": ""},  # longer than a phrase
                  {"wrong": "ბრალდებულმა", "right": "ბრალდებული", "why": "ბრუნვა"},  # an ending, out of its sentence
@@ -367,7 +367,7 @@ class LearnNotes(unittest.TestCase):
                 mock.patch.object(kaeasy, "_load", return_value=Memory):
             kaeasy.learn_notes(notes, "gemini-4-neon-high")
         self.assertEqual(len(rows), 1)
-        self.assertEqual((rows[0]["wrong"], rows[0]["right"], rows[0]["category"]), ("დაიფარა", "დაეუფლა", "grammar"))
+        self.assertEqual((rows[0]["wrong"], rows[0]["right"], rows[0]["category"]), ("დაიფარა", "დაეუფლა", "lexical"))
         self.assertTrue(rows[0]["reason"].endswith("(gemini-4-neon-high)"))
 
     def test_learning_can_be_switched_off(self):
