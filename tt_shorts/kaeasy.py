@@ -231,6 +231,45 @@ def learn_edit(before, after, reason="ვიდეოს სცენარი�
     return saved
 
 
+def _ending_only(wrong, right):
+    """One word on each side with the same stem: a case ending changed, which only its sentence can explain
+    („ლარი“ -> „ლარს“ is right after „დაეუფლა“ and wrong elsewhere), so it is no lesson on its own."""
+    if len(wrong.split()) != 1 or len(right.split()) != 1:
+        return False
+    common = 0
+    for a, b in zip(wrong, right):
+        if a != b:
+            break
+        common += 1
+    return common >= 3 and common * 2 >= min(len(wrong), len(right))
+
+
+def learn_notes(notes, reader="agy", limit=8):
+    """Record the final editor's corrections (editor.py: {wrong, right, why}) in kaeasy's shared memory as grammar
+    lessons, with the reader named in the reason, so a Haiku lesson can be told from a Neon one. Numbers are facts,
+    not language, so a note that touches a digit is skipped; so is a span longer than a phrase, and a bare case
+    ending changed on one word (_ending_only), which teaches nothing without its sentence.
+    Off with SHORTS_KAEASY_LEARN=0."""
+    mem = _load("memory")
+    if not mem or os.environ.get("SHORTS_KAEASY_LEARN", "1") == "0":
+        return []
+    saved = []
+    for note in (notes or [])[:limit]:
+        if not isinstance(note, dict):
+            continue
+        wrong, right = str(note.get("wrong") or "").strip(), str(note.get("right") or "").strip()
+        if not wrong or not right or wrong == right or len(wrong.split()) > 5 or len(right.split()) > 6:
+            continue
+        if any(ch.isdigit() for ch in wrong + right) or _ending_only(wrong, right):
+            continue
+        why = str(note.get("why") or "").strip() or "ვიდეოს საბოლოო რედაქტორის ჩასწორება"
+        try:
+            saved.append(mem.learn(wrong, right, reason=f"{why[:160]} ({reader})", category="grammar", agent=AGENT))
+        except Exception as e:  # noqa: BLE001 - a lesson never fails a story
+            print(f"kaeasy: learn failed: {e}", file=sys.stderr)
+    return saved
+
+
 def learn(wrong: str, right: str, reason: str = "", category: str = "grammar", agent: str = "veasy"):
     """Teach kaeasy one wrong -> right pair, the same shared memory the editor pass writes to.
 

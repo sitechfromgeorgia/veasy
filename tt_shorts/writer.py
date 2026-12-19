@@ -15,7 +15,7 @@ import time
 import urllib.error
 import urllib.request
 
-from tt_shorts import (art, catalog, drawings, icons, illustrator, ka_check, kaeasy, meta,
+from tt_shorts import (art, catalog, drawings, editor, icons, illustrator, ka_check, kaeasy, meta,
                        motion_rules, news_check, normalise, proofread, vignettes)
 from tt_shorts.normalise import HANG, hook_lines  # noqa: F401 - the hook's typesetting lives with the hook pass
 
@@ -695,13 +695,36 @@ def write(cluster: dict, articles: list[str], model: str | None = None, repairs:
     hard = (lambda found: [x for x in found if not x.startswith(forgive)]) if forgive else (lambda found: found)
     if hard(problems):
         raise ChecksFailed(hard(problems))
-    # The rules check numbers, quotes, lengths and patterns; nobody read the sentences. The owner,
-    # 2026-11-18: "ტექსტები სანამ დადებ რილსებზე გადაამოწმე დიფსიკის მოდელით ... თორე ძალიან ყლეობები
-    # იწერება". The writer itself reads the result with one narrow question: is every word a real
-    # Georgian word the context uses. A span that is not in the text cannot block, and a clean story
-    # returns nothing, so the cost is one call per story and the failure mode is a held story, never a
-    # wrong published one.
-    if proofread.on():
+    if not editor.on():
+        # Without the final editor, the free writer's Georgian gets one free-model pass (grammar and calques; facts,
+        # numbers and anchors frozen; the pre-edit script is kept when the edit breaks a check). It runs BEFORE the
+        # Antigravity word check below, never after it: the owner, 2026-12-19, story 150622, saw a text that the
+        # Antigravity gate had never read, because this pass used to run after the gate.
+        edited = _edit(story, articles, cluster, model)
+        if edited:
+            edited.pop("director", None)
+            _drop_owned(edited)
+        if edited and normalise.anchors_ok(edited) and not hard(checks_of(edited, articles, cluster)):
+            kaeasy.learn_edit(story.get("narration", ""), edited.get("narration", ""))  # every agent learns the fix
+            story = edited
+    if editor.on():
+        # Antigravity is the LAST hand on the text (owner, 2026-12-19, story 150622): one agy edit of the narration
+        # and every screen text, re-checked by code, replaces both the narrow word check and the free-model edit
+        # pass. What is published is what the reader returned, after code's mechanical passes and every check.
+        # Neon first, Claude in agy second, Claude Haiku when agy's quota is spent (owner, 2026-12-19); no answer
+        # from any of them raises proofread.Unavailable and the story is held, never published unread.
+        def tidy(candidate):
+            _fix_dates(candidate, cluster)
+            _wrap_hook(candidate)
+            _spell_clock(candidate)
+        story, notes, left, reader_model = editor.final(story, articles, judge=judge, tidy=tidy, ctx=ctx)
+        if on_problems and left:
+            on_problems(list(left))
+        if hard(left):
+            raise ChecksFailed(hard(left))
+        kaeasy.learn_notes(notes, reader_model)  # the reader's corrections become KAeasy lessons
+    elif proofread.on():
+        # The narrow word check (TT_FINAL_EDITOR=0). It reads the text that is published: nothing edits after it.
         # NOT `model`: that is the writer's id, which agy does not know (audit 2026-12-15, P0-1). The proofread
         # picks its own agy model and raises proofread.Unavailable when none answered: the story is held.
         said = proofread.blocking(story)
@@ -723,16 +746,6 @@ def write(cluster: dict, articles: list[str], model: str | None = None, repairs:
         if said:
             raise ChecksFailed([f"proofread: „{f['span']}“ {f['problem']}"
                                 + (f" -> {f['fix']}" if f["fix"] else "") for f in said[:6]])
-    # The free writer's Georgian is serviceable but not publishable. One editor pass fixes
-    # grammar and calques while the facts, numbers and anchors stay frozen; if the edit breaks
-    # a check, the pre-edit script is kept.
-    edited = _edit(story, articles, cluster, model)
-    if edited:
-        edited.pop("director", None)
-        _drop_owned(edited)
-    if edited and normalise.anchors_ok(edited) and not hard(checks_of(edited, articles, cluster)):
-        kaeasy.learn_edit(story.get("narration", ""), edited.get("narration", ""))  # every agent learns the fix
-        story = edited
     # The film's drawings: a call of their own once the words are final (illustrator.py). A failure costs the
     # drawings, never the video.
     if illustrator.on():

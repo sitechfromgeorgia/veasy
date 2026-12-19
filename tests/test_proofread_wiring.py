@@ -35,9 +35,11 @@ class ProofreadHoldsTheWriter(unittest.TestCase):
 
     def test_an_agy_finding_still_fails_the_checks(self):
         found = [{"span": "მოქცევარი", "problem": "არ არსებობს", "fix": "მამაკაცი"}]
+        # The free-model edit runs BEFORE the word check since 2026-12-19 (story 150622: it used to run after it, so
+        # the published text was one agy never read), so it takes one answer before the repair takes the next.
         with mock.patch.dict(os.environ, {"TT_PROOFREAD": "1"}), mock.patch.object(proofread, "blocking", return_value=found):
             with self.assertRaisesRegex(writer.ChecksFailed, "proofread: „მოქცევარი“"):
-                self.write([self.ideas(), self.draft, self.draft])
+                self.write([self.ideas(), self.draft, self.draft, self.draft])
 
 
 if __name__ == "__main__":

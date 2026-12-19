@@ -73,6 +73,9 @@ def cardinal(n):
 
 
 def ordinal(n):
+    """An ordinal in words. Ported by hand from kaeasy/speech.py (2026-12-19): from 100 up only the last element is
+    ordinal (180-ე → ას მეოთხმოცე, 210-ე → ორას მეათე). The old fallback returned the CARDINAL for every compound
+    number from 100 up, so each crime video read „180-ე და 210-ე მუხლებით“ as „ას ოთხმოცი და ორას ათი მუხლებით“."""
     if n in ORDINAL_SMALL:
         return ORDINAL_SMALL[n]
     if n < 20:
@@ -82,7 +85,33 @@ def ordinal(n):
         if r == 0:
             return "მე" + _drop_i(TWENTIES[q]) + "ე"
         return TWENTIES[q][:-1] + "და" + ("მეერთე" if r == 1 else ordinal(r))
-    return "მე" + _drop_i(cardinal(n)) + "ე" if " " not in cardinal(n) else cardinal(n)
+    if n < 1000:
+        q, r = divmod(n, 100)
+        head = ("" if q == 1 else _drop_i(SMALL[q])) + "ას"
+        if r == 0:
+            return "მე" + head + "ე"
+        return head + " " + ("მეერთე" if r == 1 else ordinal(r))
+    for scale, stem_ in SCALES:
+        if n >= scale:
+            q, r = divmod(n, scale)
+            if scale == 1000 and q == 1:
+                head = "ათას"
+                if r == 0:
+                    return "მეათასე"
+            elif scale == 1000 and q == 2:
+                head = "ორი ათას"
+                if r == 0:
+                    return "მეორიათასე"
+            elif scale == 1000 and q < 20:
+                head = cardinal(q) + " ათას"
+                if r == 0:
+                    return "მე" + _drop_i(cardinal(q)) + "ათასე"
+            else:
+                head = cardinal(q) + " " + stem_
+                if r == 0:
+                    return "მე" + stem_ + "ე" if q == 1 else head + "ე"
+            return head + " " + ("მეერთე" if r == 1 else ordinal(r))
+    raise ValueError(n)
 
 
 def _drop_i(word):

@@ -64,6 +64,73 @@ SIDES = ("პროსამთავრობო", "სამთავრობ
 CLAIMS = ("ფოტოზე", "ფოტოში", "ფოტოებზე", "ფოტოებში", "სურათზე", "კადრებ", "კადრზე", "კადრში", "ვიდეოზე",
           "ვიდეოში", "ვიდეოჩანაწერ", "ჩანაწერში", "გადაღებულ")
 NUM = re.compile(r"\d+")
+# N14: a stat's label names the unit its number has in the narration. Story 150622 (2026-12-19) showed „9“ over
+# „ლარი თაღლითურად დაუფლება“ while the voice said „9 წლამდე“ (nine years of prison). Each class is a pattern on one
+# word (Georgian adds case endings; a dated „მარტი“ must not catch „მარტივი“).
+UNIT_CLASSES = {
+    "money": re.compile(r"^(ლარ|დოლარ|ევრო|რუბლ|ფუნტ|₾|\$|€)"),
+    "years": re.compile(r"^(წელ|წლ)"),
+    "months": re.compile(r"^თვ(ე|ის|ით|ეში|ემდე|იდან)"),
+    "days": re.compile(r"^დღ(ე|ის|ით|ემდე|იდან|ეში)"),
+    "percent": re.compile(r"^(%|პროცენტ)"),
+    "people": re.compile(r"^(ადამიან|მოქალაქ|ბავშვ|მოსწავლ|სტუდენტ|ჯარისკაც|პაციენტ|"
+                         r"პირ(ი|ს|მა|ის|ით|ზე|თა|ები|ებს|ებმა|ების)$)"),
+    "date": re.compile(r"^(იანვ|თებერვ|მარტ(ი|ს|ში|ამდე|იდან|ის)?$|აპრილ|მაის|ივნის|ივლის|აგვისტ|სექტემბ|ოქტომბ|"
+                       r"ნოემბ|დეკემბ)"),
+}
+_EDGE_PUNCT = ".,:;!?„“\"()«»"
+
+
+def _unit(word):
+    w = (word or "").strip(_EDGE_PUNCT).lstrip("-").lower()
+    return next((name for name, pattern in UNIT_CLASSES.items() if w and pattern.match(w)), None)
+
+
+def _value_pattern(value):
+    """The digits of an integer as the narration writes them, with an optional group separator (690 000)."""
+    digits, groups = str(int(value)), []
+    while digits:
+        groups.insert(0, digits[-3:])
+        digits = digits[:-3]
+    return re.compile(r"(?<!\d)" + r"[\s\u00a0.,]?".join(groups) + r"(?!\d)")
+
+
+def units(story):
+    """N14 problems: a stat's label may not name a unit its number does not have in the narration."""
+    out = []
+    narration = story.get("narration", "")
+    for i, s in enumerate(story.get("scenes") or []):
+        if not isinstance(s, dict) or s.get("type") != "stat":
+            continue
+        value, label = s.get("value"), str(s.get("label") or "")
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not label.strip():
+            continue
+        if isinstance(value, float) and not value.is_integer():
+            continue
+        said = set()
+        for m in _value_pattern(value).finditer(narration):
+            after = re.match(r"\s*(-?[^\s]+)", narration[m.end():])
+            cls = _unit(after.group(1)) if after else None
+            if cls:
+                said.add(cls)
+        shown = {c for c in (_unit(w) for w in label.split()) if c}
+        if said and shown and not (said & shown):
+            out.append(f"N14: scene {i} (stat) shows {value:g} as „{label}“, but the narration says it as "
+                       f"{'/'.join(sorted(said))}: the label must name what the number is")
+    return out
+
+
+def hook_repeats(story):
+    """N15 problems: the hook's headline repeats its own kicker („დააკავეს“ over „... დაეფარა დააკავეს“)."""
+    out = []
+    for i, s in enumerate(story.get("scenes") or []):
+        if not isinstance(s, dict) or s.get("type") != "hook":
+            continue
+        kicker = " ".join(str(s.get("kicker") or "").split())
+        head = " ".join(" ".join(str(x) for x in s.get("lines") or []).split())
+        if len(kicker) >= 4 and re.search(rf"(?<![\wა-ჰ]){re.escape(kicker)}(?![\wა-ჰ])", head):
+            out.append(f"N15: scene {i} (hook) repeats its kicker „{kicker}“ in the headline: say it once")
+    return out
 
 
 def flat(text):
@@ -247,7 +314,8 @@ def problems(story, sources):
     hits = sensitive(sources + [narration])
     if hits:
         out.append(f"N5: sensitive story ({', '.join(hits)}): skip it")
-    return out + stated(story, sources) + agreed(story, sources) + pictograms(story) + spoken(story) + imagery(story)
+    return (out + stated(story, sources) + agreed(story, sources) + pictograms(story) + spoken(story) + imagery(story)
+            + units(story) + hook_repeats(story))
 
 
 # ---------------------------------------------------------------- the brushes' own facts (N2) and marks (N11)
