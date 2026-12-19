@@ -110,7 +110,7 @@ class TelegramTop(IsolatedKaeasy, Base):
                 mock.patch.object(telegram_top, "TG_NEWS_STATE", self.dir / "none.json"), \
                 mock.patch.object(telegram_top.queue, "listing", return_value=jobs), \
                 mock.patch.object(telegram_top.telegram, "send_video",
-                                  side_effect=lambda f, c, buttons=None: sent.append(c) or len(sent)), \
+                                  side_effect=lambda f, c, buttons=None, **kw: sent.append(c) or len(sent)), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = telegram_top.main()
         return rc, sent, out.getvalue(), err.getvalue()

@@ -231,13 +231,27 @@ def guard(text: str, mode: str = "social", *, plugins_dir: str | None = None, br
     return fixed, findings
 
 
+def _badge_line(soc: dict, kind: str, cat_label: str | None) -> str:
+    kicker = (soc.get("cover") or {}).get("kicker") or "სიახლე"
+    line = f"{_BADGE_EMOJI.get(kind, '📰')} {'ვიდეო' if kind == 'video' else kicker}"
+    return f"{line} · {cat_label}" if cat_label else line
+
+
+def badge(kind: str = "photo", *, category: str | None = None, category_ka: str | None = None, brand=None) -> str:
+    """The first line of a caption, built once for every lane: "🎬 ვიდეო · კრიმინალი" for a video (Facebook's
+    caption and Telegram's post both start with it), "📰 <kicker> · <category>" for a photo. `category` is the
+    pack's key (`crime`), `category_ka` a label already in Georgian. A category the pack has no word for adds
+    nothing: the raw key is never shown."""
+    b, soc = packs.require_social(brand)
+    return _badge_line(soc, kind, category_ka or (b["categories"].get(category) if category else None))
+
+
 def caption(title: str, summary: str = "", link: str = "", *, kind: str = "photo",
             category: str | None = None, category_ka: str | None = None, summary_limit: int = 320,
             extra_tags: list[str] | None = None, brand=None) -> str:
     """Build a full social caption using the brand pack's social config."""
     b, soc = packs.require_social(brand)
     cover = soc.get("cover") or {}
-    kicker = cover.get("kicker") or "სიახლე"
     wordmark = cover.get("wordmark") or b["wordmark"]["text"]
     plugins_dir = soc.get("kaeasy_plugins")
     cat_label = category_ka or (b["categories"].get(category) if category else None)
@@ -247,12 +261,8 @@ def caption(title: str, summary: str = "", link: str = "", *, kind: str = "photo
     title, _f1 = guard(title, plugins_dir=plugins_dir, field="title")
     lede = _summary_line(without_title(summary, title), summary_limit)
     lede, _f2 = guard(lede, plugins_dir=plugins_dir, field="summary")
-    emoji = _BADGE_EMOJI.get(kind, "📰")
-    badge = f"{emoji} {'ვიდეო' if kind == 'video' else kicker}"
-    if cat_label:
-        badge += f" · {cat_label}"
 
-    blocks = [badge, headline(title)]
+    blocks = [_badge_line(soc, kind, cat_label), headline(title)]
     if lede:
         blocks.append(lede)
     if link:

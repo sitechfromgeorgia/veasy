@@ -109,6 +109,19 @@ class SendVideoForm(unittest.TestCase):
         _, body = self.form()
         self.assertNotIn(b"reply_parameters", body)
 
+    def test_parse_mode_is_sent_only_when_asked_for(self):
+        _, body = self.form(parse_mode="HTML")
+        self.assertIn(b'name="parse_mode"\r\n\r\nHTML\r\n', body)
+        _, plain = self.form()
+        self.assertNotIn(b"parse_mode", plain)
+
+    def test_the_buttons_travel_as_utf8_json_with_their_emoji(self):
+        buttons = [[{"text": "📖 სრულად წაკითხვა", "url": "https://tbilisi.today/stories/1?utm_source=telegram&utm_medium=video"},
+                    {"text": "🌐 tbilisi.today", "url": "https://tbilisi.today/?utm_source=telegram&utm_medium=video"}]]
+        _, body = self.form(buttons=buttons)
+        markup = body.split(b'name="reply_markup"\r\n\r\n')[1].split(b"\r\n")[0]
+        self.assertEqual(json.loads(markup.decode("utf-8")), {"inline_keyboard": buttons})
+
 
 if __name__ == "__main__":
     unittest.main()

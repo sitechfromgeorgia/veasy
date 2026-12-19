@@ -4,10 +4,12 @@ Reads the queue's done jobs from the last 24 hours, highest priority first, and 
 A small marker file keeps a second run (the 01:00 batch) from posting the same video again.
 """
 import datetime as dt
+import html
 import json
 import os
 import pathlib
 import sys
+from typing import NamedTuple
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -21,6 +23,54 @@ MARK = ROOT / "data" / "telegram-posted.json"
 LIMIT = 20
 AGE_HOURS = 18  # a story older than this is stale: the video lane must not post yesterday's news
 TG_NEWS_STATE = pathlib.Path(os.environ.get("TG_NEWS_STATE", "/root/sitech/scripts/analysis/.tg_news_posted.json"))
+
+# The post's look (owner, 2026-12-19: the description looked cheap and the buttons sat badly): the same shape as the
+# channel's news cards (tg_channel.compose / tg_news.news_markup): a bold badge line, a bold title, and every link in
+# the buttons, none in the text. The utm pair is the one the brand pack's link.qr and package.py already give
+# Telegram (`utm_source=telegram&utm_medium=video`); the cards themselves carry no utm.
+SITE = "https://tbilisi.today"
+UTM = "utm_source=telegram&utm_medium=video"
+READ_LABEL = "📖 სრულად წაკითხვა"
+SITE_LABEL = "🌐 tbilisi.today"
+PARSE_MODE = "HTML"
+# telegram.send_video cuts a caption at 1000 characters without looking at tags; a title this long is never real
+# (a hook is three short lines), so the cap only keeps a broken story from sending a cut-open <b>.
+TITLE_MAX = 300
+
+
+class Post(NamedTuple):
+    caption: str      # what is sent, in `parse_mode`: the badge line and the title in <b>, escaped
+    text: str         # the same words as a reader sees them, without markup: this is what the corpus records
+    buttons: list     # inline keyboard rows
+    parse_mode: str
+
+
+def _cut(text: str, limit: int) -> str:
+    """At most `limit` characters, cut at a word and marked with an ellipsis; a shorter text is returned as it is."""
+    if len(text) <= limit:
+        return text
+    head = text[:limit - 1]
+    space = head.rfind(" ")
+    return (head[:space] if space > limit // 2 else head).rstrip(" ,;:-") + "…"
+
+
+def build_post(title: str, ref, category: str | None = None) -> Post:
+    """The caption and the inline buttons of one video post. Pure: no network, no file but the brand pack.
+
+    `title` is already KAeasy-guarded (main() holds the job when the guard refuses); `category` is the story's
+    pack key (`crime`). The first line is Facebook's own (`social_copy.badge`, the default pack: this is the
+    tbilisi.today channel): "🎬 ვიდეო · კრიმინალი", so both lanes name a story's kind the same way. One row of
+    two buttons: the story page and the front page.
+    """
+    header = social_copy.badge("video", category=category)
+    lines = [x for x in (header, _cut(social_copy.clean(title), TITLE_MAX)) if x]
+    return Post(
+        caption="\n\n".join(f"<b>{html.escape(x, quote=False)}</b>" for x in lines),
+        text="\n\n".join(lines),
+        buttons=[[{"text": READ_LABEL, "url": f"{SITE}/stories/{ref}?{UTM}"},
+                  {"text": SITE_LABEL, "url": f"{SITE}/?{UTM}"}]],
+        parse_mode=PARSE_MODE,
+    )
 
 
 def main() -> int:
@@ -79,18 +129,19 @@ def main() -> int:
         if count >= LIMIT:
             break
         title = ""
+        category = None
         private = False
         try:
             story = json.loads(pathlib.Path(job["story"]).read_text(encoding="utf-8"))
             private = story.get("private") is True or story.get("visibility") == "private"
             hook = next((s for s in story.get("scenes", []) if s.get("type") == "hook"), {})
             title = " ".join(hook.get("lines") or []) or story.get("narration", "")[:90]
+            category = str(story.get("category") or "") or None
         except Exception:
             pass
         if private:
             # An embargoed piece never reaches the channel: the owner publishes it himself or not at all.
             continue
-        link = f"https://tbilisi.today/stories/{job.get('ref')}"
         # Nothing goes to the channel unchecked (audit 2026-12-15, P0-3): KAeasy fixes the title and refuses a
         # strict error that remains. A held job is quarantined, not sent, and does not use up the daily limit.
         try:
@@ -101,15 +152,13 @@ def main() -> int:
                   + ("" if new else " (already quarantined)"), file=sys.stderr)
             held += 1
             continue
-        caption = f"{title}\n\n{link}"
-        buttons = [[{"text": "სრულად წაკითხვა", "url": link}],
-                   [{"text": "tbilisi.today", "url": "https://tbilisi.today"}]]
         try:
-            kw: dict = {"buttons": buttons}
+            post = build_post(title, job.get("ref"), category)
+            kw: dict = {"buttons": post.buttons, "parse_mode": post.parse_mode}
             reply_to = news_msgs.get(int(job.get("ref") or 0)) if reply_mode else None
             if reply_to:
                 kw["reply_to"] = reply_to
-            mid = telegram.send_video(file, caption, **kw)
+            mid = telegram.send_video(file, post.caption, **kw)
             if mid:
                 posted_ids.add(job["id"])
                 count += 1
@@ -118,10 +167,11 @@ def main() -> int:
                 if isinstance(state.get("messages"), dict) is False:
                     state["messages"] = {}
                 state["messages"][job["id"]] = int(mid)
-                # One corpus record per published text, so a daily reviewer reads what went out.
+                # One corpus record per published text, so a daily reviewer reads what went out: the words a
+                # reader sees (the badge line and the title), not the markup they were sent in.
                 try:
                     from tt_shorts import corpus
-                    corpus.record("caption", job.get("ref") or job["id"], "telegram", caption or "")
+                    corpus.record("caption", job.get("ref") or job["id"], "telegram", post.text or "")
                     if isinstance(story, dict):
                         corpus.record_story(story, surface="telegram")
                 except Exception:  # noqa: BLE001 - the corpus must never fail a publish

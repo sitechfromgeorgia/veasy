@@ -283,6 +283,42 @@ class QuarantineLedger(unittest.TestCase):
         self.assertIsNone(quarantine.kaeasy_version(None))
 
 
+class BadgeLine(unittest.TestCase):
+    """One builder for the first line of a caption: Facebook's caption and Telegram's video post both start with it."""
+
+    def test_a_video_names_its_kind_and_the_category(self):
+        self.assertEqual(social_copy.badge("video", category="crime"), "🎬 ვიდეო · კრიმინალი")
+        self.assertEqual(social_copy.badge("video", category="world"), "🎬 ვიდეო · მსოფლიო")
+
+    def test_a_photo_uses_the_packs_kicker(self):
+        self.assertEqual(social_copy.badge("photo", category="politics", brand="tbilisi-today"), "📰 სიახლე · პოლიტიკა")
+        self.assertEqual(social_copy.badge(), "📰 სიახლე")
+
+    def test_a_category_already_in_georgian_wins_over_the_key(self):
+        self.assertEqual(social_copy.badge("video", category="crime", category_ka="მორგებული"), "🎬 ვიდეო · მორგებული")
+
+    def test_a_category_the_pack_has_no_word_for_adds_nothing_and_never_the_raw_key(self):
+        for category in (None, "", "no-such-category"):
+            self.assertEqual(social_copy.badge("video", category=category), "🎬 ვიდეო")
+
+    def test_the_pack_decides_the_words(self):
+        self.assertEqual(social_copy.badge("video", category="ai", brand="sitech"), "🎬 ვიდეო · ხელოვნური ინტელექტი")
+
+    def test_a_pack_without_social_refuses(self):
+        bare = json.loads((ROOT / "brands" / "sitech" / "brand.json").read_text(encoding="utf-8"))
+        bare.pop("social", None)
+        bare["name"] = "bare"
+        with self.assertRaisesRegex(brand.BrandError, "this brand has no social config"):
+            social_copy.badge("video", brand=bare)
+
+    def test_caption_starts_with_the_same_line(self):
+        for kind, category in (("video", "crime"), ("photo", "politics"), ("video", None), ("video", "no-such-category")):
+            with self.subTest(kind=kind, category=category), \
+                    mock.patch.object(social_copy, "guard", lambda t, **k: (t, [])):
+                cap = social_copy.caption("სათაური", "", "", kind=kind, category=category)
+            self.assertEqual(cap.split("\n")[0], social_copy.badge(kind, category=category))
+
+
 if __name__ == "__main__":
     unittest.main()
 

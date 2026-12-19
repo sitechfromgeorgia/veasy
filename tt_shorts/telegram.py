@@ -26,7 +26,9 @@ def bot_token() -> str:
 
 
 def send_video(path, caption: str, chat: str | None = None, token: str | None = None, buttons=None,
-               reply_to: int | None = None) -> int:
+               reply_to: int | None = None, parse_mode: str | None = None) -> int:
+    """`parse_mode` ("HTML") is sent only when given: a caption without it stays plain text, as before. A caller
+    that sends markup must keep the caption under 1000 characters itself, because the cut below is blind."""
     token = token or bot_token()
     chat = chat or os.environ.get("SHORTS_TELEGRAM_CHANNEL") or DEFAULT_CHANNEL
     path = pathlib.Path(path)
@@ -35,6 +37,8 @@ def send_video(path, caption: str, chat: str | None = None, token: str | None = 
     boundary = "----tt" + str(int(path.stat().st_mtime))
     parts = []
     fields = [("chat_id", chat), ("caption", caption[:1000]), ("supports_streaming", "true")]
+    if parse_mode:
+        fields.append(("parse_mode", parse_mode))
     if buttons:
         fields.append(("reply_markup", json.dumps({"inline_keyboard": buttons}, ensure_ascii=False)))
     if reply_to:
