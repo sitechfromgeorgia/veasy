@@ -13,6 +13,7 @@ os.environ.setdefault("TT_PROOFREAD", "0")
 # would reach the real `claude` CLI and the owner's subscription, so it is off unless a test mocks it.
 os.environ.setdefault("TT_FINAL_EDITOR", "0")
 os.environ.setdefault("TT_EDITOR_FALLBACK", "0")
+os.environ.setdefault("TT_EDITOR_LESSONS", "0")  # no test reads the live KAeasy memory into a prompt
 os.environ.setdefault("TT_CLAUDE_BIN", "/nonexistent/claude")
 # The writer's free-model route (writer._route_text) is on by default in production; a test must never reach it (it
 # reads the host's routing file and calls real free lanes). Its own tests switch it on with a fake router.

@@ -199,6 +199,71 @@ def prompt_block(limit=15):
     return "\n\n".join(parts)
 
 
+# The lessons the final editor reads (2026-12-20). Until then the editor read none, and the writers' card held only
+# source typos, so a grammar correction made today could come back tomorrow (the owner's goal for KAeasy is that it
+# does not). The editor is a strong model and the last hand, so it may see what a weak writer's card leaves out, its
+# own earlier grammar notes, each with its reason, and apply the rule where it fits instead of swapping words.
+GRAMMAR_KINDS = ("case", "verb", "agreement", "postposition", "word_order", "calque")
+NOTE_KINDS = GRAMMAR_KINDS + ("lexical",)
+_READER_TAG = re.compile(r"\s*\([A-Za-z0-9._-]+(?: \(fallback\))?\)\s*$")
+
+
+def _lesson_ok(r):
+    wrong, right = str(r.get("wrong") or "").strip(), str(r.get("right") or "").strip()
+    if not wrong or not right or wrong == right:
+        return False
+    if any(ch.isdigit() for ch in wrong + right):  # numbers are facts, not language
+        return False
+    if "…" in wrong + right or "..." in wrong + right:  # an abbreviated context edit, not a rule
+        return False
+    return len(wrong.split()) <= 5 and len(right.split()) <= 6
+
+
+def editor_lessons(limit=20, max_chars=2400, notes_max=8):
+    """Explained Georgian lessons for the final editor as '- ❌ wrong → ✅ right: why' lines, or [].
+
+    In this order: a person's (human) corrections, then a teacher's, newest first; the corpus review's grammar
+    findings (its lexical rows are typos in source texts, which a rewrite cannot repeat); then this lane's own editor
+    notes of a grammar or lexical kind (learn_notes; learn_edit's word diffs are stored as 'style' and stay out), at
+    most notes_max of them, so a busy day of notes cannot push the owner's corrections out. One line per wrong form.
+    Off with TT_EDITOR_LESSONS=0. Never raises: a broken memory gives an editor without lessons, not a held story.
+    """
+    if os.environ.get("TT_EDITOR_LESSONS", "1") == "0":
+        return []
+    mem = _load("memory")
+    if not mem:
+        return []
+    try:
+        taught = list(mem.top(100, agents=("human", "teacher")) or [])
+        grammar = [r for k in GRAMMAR_KINDS for r in (mem.top(100, category=k, agents=("corpus-review",)) or [])]
+        notes = [r for k in NOTE_KINDS for r in (mem.top(100, category=k, agents=(AGENT,)) or [])]
+    except Exception as e:  # noqa: BLE001
+        print(f"kaeasy: editor lessons unavailable: {e}", file=sys.stderr)
+        return []
+    newest = lambda r: -int((r or {}).get("ts") or 0)  # noqa: E731
+    taught.sort(key=lambda r: (0 if (r or {}).get("agent") == "human" else 1, newest(r)))
+    grammar.sort(key=newest)
+    notes = sorted((r for r in notes if _lesson_ok(r or {})), key=newest)[:max(0, int(notes_max))]
+    lines, seen, size = [], set(), 0
+    for r in taught + grammar + notes:
+        r = r or {}
+        if len(lines) >= limit:
+            break
+        if not _lesson_ok(r):
+            continue
+        wrong, right = str(r["wrong"]).strip(), str(r["right"]).strip()
+        if wrong.casefold() in seen:
+            continue
+        why = _READER_TAG.sub("", re.sub(r"\s+", " ", str(r.get("reason") or ""))).strip()[:160]
+        line = f"- ❌ {wrong} → ✅ {right}" + (f": {why}" if why else "")
+        if size + len(line) + 1 > max_chars:
+            break
+        seen.add(wrong.casefold())
+        lines.append(line)
+        size += len(line) + 1
+    return lines
+
+
 def changed_phrases(before, after, max_words=5, limit=5):
     """Short (wrong, right) phrase pairs an edit made, word by word; long rewrites are skipped (not a lesson)."""
     a, b = before.split(), after.split()

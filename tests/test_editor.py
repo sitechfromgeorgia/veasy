@@ -376,5 +376,93 @@ class LearnNotes(unittest.TestCase):
             self.assertEqual(kaeasy.learn_notes([{"wrong": "ა", "right": "ბ"}]), [])
 
 
+class EditorLessons(unittest.TestCase):
+    """KAeasy's lessons reach the final editor (2026-12-20). Before, the editor read none and the writers' card held
+    only source typos, so a correction made today could come back tomorrow."""
+    ROWS = [
+        {"wrong": "თანხა თაღლითურად დაეფარა", "right": "თანხას თაღლითურად დაეუფლა", "reason": "მითვისება არის „დაეუფლა“",
+         "category": "lexical", "agent": "human", "ts": 10},
+        {"wrong": "სლოვაკეთმაც დათანხმდა", "right": "სლოვაკეთიც დათანხმდა", "reason": "გარდაუვალი ზმნა",
+         "category": "case", "agent": "teacher", "ts": 30},
+        {"wrong": "მან გაეცნო", "right": "ის გაეცნო", "reason": "„გაეცნო“ სახელობითს ითხოვს (claude-sonnet-5-5-high)",
+         "category": "case", "agent": "tt-shorts", "ts": 40},
+        {"wrong": "შემდეგ", "right": "შედეგად", "reason": "ვიდეოს სცენარის რედაქტორის ჩასწორება", "category": "style",
+         "agent": "tt-shorts", "ts": 50},                                             # learn_edit's word diff
+        {"wrong": "პოლციიის", "right": "პოლიციის", "reason": "ბეჭდვითი", "category": "lexical",
+         "agent": "corpus-review", "ts": 60},                                         # a typo in a source text
+        {"wrong": "დანა დაარტყა", "right": "ბრალდებულმა ... დანა დაარტყა", "reason": "x", "category": "case",
+         "agent": "tt-shorts", "ts": 70},                                             # an abbreviated context edit
+        {"wrong": "690 000 ლარი", "right": "690 000 ლარს", "reason": "x", "category": "case", "agent": "teacher",
+         "ts": 80},                                                                   # a number is a fact
+        {"wrong": "უკრაინამ გეგმავს", "right": "უკრაინა გეგმავს", "reason": "აწმყო", "category": "case",
+         "agent": "corpus-review", "ts": 20},                                         # a grammar finding
+        {"wrong": "ჰაიკუმ გაეცნო", "right": "ჰაიკუ გაეცნო", "reason": "ბრუნვა (claude-haiku (fallback))",
+         "category": "verb", "agent": "tt-shorts", "ts": 35},
+    ]
+
+    @staticmethod
+    def memory(rows):
+        class Memory:
+            @staticmethod
+            def top(limit=20, category=None, agents=None, exclude_agents=None):
+                out = [dict(r) for r in rows if (category is None or r["category"] == category)
+                       and (agents is None or r["agent"] in agents)]
+                return sorted(out, key=lambda r: -r["ts"])[:limit]
+        return Memory
+
+    def lessons(self, rows=None, **kw):
+        with mock.patch.dict(os.environ, {"TT_EDITOR_LESSONS": "1"}), \
+                mock.patch.object(kaeasy, "_load", return_value=self.memory(self.ROWS if rows is None else rows)):
+            return kaeasy.editor_lessons(**kw)
+
+    def test_the_owners_corrections_first_then_teacher_grammar_and_the_editors_own_notes(self):
+        self.assertEqual(self.lessons(), [
+            "- ❌ თანხა თაღლითურად დაეფარა → ✅ თანხას თაღლითურად დაეუფლა: მითვისება არის „დაეუფლა“",
+            "- ❌ სლოვაკეთმაც დათანხმდა → ✅ სლოვაკეთიც დათანხმდა: გარდაუვალი ზმნა",
+            "- ❌ უკრაინამ გეგმავს → ✅ უკრაინა გეგმავს: აწმყო",
+            "- ❌ მან გაეცნო → ✅ ის გაეცნო: „გაეცნო“ სახელობითს ითხოვს",
+            "- ❌ ჰაიკუმ გაეცნო → ✅ ჰაიკუ გაეცნო: ბრუნვა"])
+
+    def test_the_prompt_carries_them_before_the_sources_and_tests_keep_them_off(self):
+        with mock.patch.object(kaeasy, "_load", return_value=self.memory(self.ROWS)):
+            off, _, _ = editor.build_prompt(story(), ARTICLES)  # tests/__init__: TT_EDITOR_LESSONS=0
+            with mock.patch.dict(os.environ, {"TT_EDITOR_LESSONS": "1"}):
+                on, _, _ = editor.build_prompt(story(), ARTICLES, problems=["N14: x"])
+        self.assertNotIn("KNOWN MISTAKES", off)
+        self.assertIn("- ❌ თანხა თაღლითურად დაეფარა → ✅ თანხას თაღლითურად დაეუფლა", on)
+        self.assertLess(on.index("SCREEN:"), on.index("KNOWN MISTAKES"))
+        self.assertLess(on.index("KNOWN MISTAKES"), on.index("YOUR PREVIOUS ANSWER"))
+        self.assertLess(on.index("YOUR PREVIOUS ANSWER"), on.index("SOURCES:"))
+
+    def test_bounded_the_notes_capped_and_one_line_per_form(self):
+        notes = [{"wrong": f"ფორმა{chr(0x10D0 + i)} გაეცნო", "right": f"ფორმა{chr(0x10D0 + i)} გაეცნოს", "reason": "r",
+                  "category": "case", "agent": "tt-shorts", "ts": 100 + i} for i in range(20)]
+        dup = [{"wrong": "მან გაეცნო", "right": "ის გაეცნო", "reason": "teacher", "category": "case",
+                "agent": "teacher", "ts": 1}]
+        got = self.lessons(notes + dup + self.ROWS[2:3], notes_max=8)
+        self.assertEqual(sum(1 for line in got if line.startswith("- ❌ ფორმა")), 8)
+        self.assertEqual([line for line in got if line.startswith("- ❌ მან გაეცნო ")],
+                         ["- ❌ მან გაეცნო → ✅ ის გაეცნო: teacher"])  # the teacher's line; the editor's same note is not repeated
+        self.assertLessEqual(sum(len(line) + 1 for line in self.lessons(notes, max_chars=200)), 200)
+        self.assertEqual(len(self.lessons(notes, limit=3)), 3)
+
+    def test_off_and_a_broken_memory_give_no_lessons_not_a_held_story(self):
+        with mock.patch.dict(os.environ, {"TT_EDITOR_LESSONS": "0"}), \
+                mock.patch.object(kaeasy, "_load") as load:
+            self.assertEqual(kaeasy.editor_lessons(), [])
+            load.assert_not_called()
+
+        class Broken:
+            @staticmethod
+            def top(*a, **k):
+                raise OSError("disk")
+        self.assertEqual(self.lessons([], ), [])
+        with mock.patch.dict(os.environ, {"TT_EDITOR_LESSONS": "1"}), \
+                mock.patch.object(kaeasy, "_load", return_value=Broken):
+            self.assertEqual(kaeasy.editor_lessons(), [])
+            prompt, _, _ = editor.build_prompt(story(), ARTICLES)
+        self.assertNotIn("KNOWN MISTAKES", prompt)
+
+
 if __name__ == "__main__":
     unittest.main()

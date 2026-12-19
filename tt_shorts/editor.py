@@ -29,7 +29,7 @@ import sys
 import time
 from collections import Counter
 
-from tt_shorts import normalise, normalize_ka, proofread
+from tt_shorts import kaeasy, normalise, normalize_ka, proofread
 
 # A sentence ends at . ! ? … followed by space. „tbilisi.today-ზე“ has no space after its dot and is not split.
 _SENT = re.compile(r"(?<=[.!?…])\s+(?=\S)")
@@ -140,6 +140,10 @@ def build_prompt(story: dict, articles: list[str], problems: list[str] | None = 
     for sid, text in items:
         lim = _limit_of(sid, limits)
         lines.append(f"{sid}" + (f" (max {lim} characters)" if lim else "") + f": {text}")
+    known = kaeasy.editor_lessons()
+    if known:
+        lines += ["", "KNOWN MISTAKES (this newsroom made these before; where the same construction appears, fix it "
+                  "the same way; change nothing these rules do not cover):"] + known
     if problems:
         lines += ["", "YOUR PREVIOUS ANSWER WAS REFUSED BY THE CHECKS. Fix exactly these and keep the rest:"]
         lines += [f"- {p}" for p in problems[:10]]
