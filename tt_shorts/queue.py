@@ -156,6 +156,9 @@ def add(brand=None, source=None, ref=None, fmt=None, overrides=None, story=None,
         programs.check_source(prog, source)
     fmt = fmt or (rubric_of(overrides) or {}).get("format") or prog["format"]
     formats.get(fmt, **_format_overrides(overrides))  # refuse a format the engine can't do before it is queued
+    if (overrides or {}).get("length") not in (None, ""):
+        from tt_shorts import scenarios
+        scenarios.parse_length(overrides["length"])  # the writer's target (seconds or short|standard|long), checked now
     if (overrides or {}).get("director"):
         from tt_shorts import directors
         directors.get(overrides["director"])  # and a director that doesn't exist
@@ -194,7 +197,7 @@ def add(brand=None, source=None, ref=None, fmt=None, overrides=None, story=None,
         return _row(con.execute("select * from jobs where id=?", (jid,)).fetchone()), True
 
 
-NOT_FORMAT = ("director", "rubric", "part", "renderer")  # overrides that are not format keys (directors.py,
+NOT_FORMAT = ("director", "rubric", "part", "renderer", "length")  # overrides that are not format keys (directors.py,
 # rubrics.py; renderer: the film engine, compose.engine_for)
 
 
@@ -300,7 +303,7 @@ def process(job, engine="gemini"):
         if not story:
             w = eng.write_story(job["source"], job["ref"], job["brand"], program=program,
                                 director=(job["overrides"] or {}).get("director"), rubric=rub,
-                                format_name=fmt["name"])
+                                format_name=fmt["name"], length=(job["overrides"] or {}).get("length"))
             story = w["story"]
             _set(jid, story=story, state="rendering")
             if w["problems"]:

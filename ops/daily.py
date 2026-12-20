@@ -97,6 +97,9 @@ def main(argv=None):
     ap.add_argument("--limit", type=int, default=10)
     ap.add_argument("--hours", type=int, default=30)
     ap.add_argument("--format", default="news-roll")
+    ap.add_argument("--length", default=None,
+                    help="the writer's target for a picked story (seconds, or short|standard|long); rubric jobs keep "
+                         "their own format. Default: the format's own window")
     ap.add_argument("--brand", default="tbilisi-today")
     ap.add_argument("--run", type=int, default=5, help="jobs to process now (0: only queue)")
     ap.add_argument("--rubrics", action="store_true", help="assign the day's rubrics and queue the morning digest")
@@ -126,8 +129,11 @@ def main(argv=None):
         for i, c in enumerate(picks):
             sid = str(c["id"])
             over = {"look": look_for(c["category"], i)}
+            if a.length:
+                over["length"] = a.length
             fmt, prio = a.format, len(picks) - i
             if sid in chosen:
+                over.pop("length", None)  # a rubric's format owns its length
                 over["rubric"] = chosen[sid]
                 fmt, prio = rubrics.get(chosen[sid])["format"], slot_priority(chosen[sid])
             queued.append(queue.add(a.brand, "tbilisi-today", c["id"], fmt, overrides=over, priority=prio)[0]["id"])
