@@ -1,5 +1,6 @@
 // Render props: built by tt_shorts/props.py from a story JSON (the writer's text) plus the data (date, sources, QR),
 // the brand pack and the voice's word timings. The composition never invents text.
+import type { Profile } from "./profile";
 
 // editorial: calm, grid, rising type · kinetic: giant type, hard cuts, inverted blocks · cards: site-style story cards
 export type Variant = "editorial" | "kinetic" | "cards";
@@ -17,6 +18,8 @@ export type CaptionLayout = {
   lineHeight: number;
   band: number;
   pad: number;
+  // optional box Python may carry (fallback: the active profile's CAPTION_LEFT/CAPTION_RIGHT/CAPTION_BOTTOM)
+  left?: number; right?: number; width?: number; bottom?: number;
   lines: { start: number; words: CaptionWord[] }[];
   pages: { start: number; end: number; lines: number[]; key?: CaptionKey }[];
   keyword?: "underline" | "block" | "tint"; // the pack's design.keyword (tt_shorts/brand.py keyword_style)
@@ -194,8 +197,22 @@ export type SceneThread = {
   form?: string | null;
 };
 
+// tt_shorts/anchor.py: a scene's studio clip (public/anchor/), local and wordless, drawn behind the scene's own DOM
+// text by Anchor.tsx. kind: the hook's intro or the code-only anchor scene's sign-off.
+export type AnchorClip = {
+  src: string; frames: number; kind: "intro" | "outro"; label?: string; illustrative?: boolean; shot?: string;
+};
+
+// tt_shorts/anchor.py for_props(): the story's anchor metadata (never the writer's); the clips themselves sit on
+// the scenes that carry them (s.anchor).
+export type AnchorProps = {
+  enabled: boolean; pack?: string; shot?: string; anchor?: string; studio?: string; camera?: string; voice?: string;
+  label?: string; illustrative?: boolean; intro?: AnchorClip; outro?: AnchorClip; warning?: string;
+};
+
 export type SceneBase = {
   type: string; from: number; duration: number; kicker?: string; headline?: string; beats?: Beats;
+  anchor?: AnchorClip; // set by tt_shorts/anchor.py: hook intro, code-only anchor scene sign-off
 };
 
 export type Scene = SceneBase & {
@@ -299,12 +316,14 @@ export type BrandProps = {
 export type ShortProps = {
   brand: BrandProps;
   variant: Variant;
+  profile?: Profile; // tt_shorts/profile.py: vertical 9:16 (default) or horizontal 16:9
   program?: string | null;
   transition: Transition;
   camera?: Camera; // transition "one-take" only
   style?: Style; // absent: the look's own (stack; grid or diagonal; rise or slide)
   outro?: Outro; // absent: the end card
   outroFrom?: number | null; // overlay and loop: the frame the chip comes in
+  anchor?: AnchorProps; // tt_shorts/anchor.py for_props(): the story's studio anchor, when enabled
   thread?: Thread | null; // the film's object (tt_shorts/thread.py); absent: the kit's film
   motifIcon?: IconNode[] | null; // the story's main icon, when the style's motif is "icons"
   id: number;

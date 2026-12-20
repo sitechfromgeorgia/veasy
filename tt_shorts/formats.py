@@ -30,7 +30,15 @@ A format chooses only among what the engine can do:
                                                      lately; a name: that theme of the story's pack, e.g. light,
                                                      which every pack it is used with must have; brand.json themes)
   platform  the utm_source of the QR link           (shorts, youtube, instagram, tiktok, ...)
-  min_seconds / max_seconds   the length window a render must land in
+  min_seconds / max_seconds   the length window a render must land in (defaults 18-330 s: the same upper bound as
+                                                     the longform format, so 1-2 minute and longer news and anchor
+                                                     stories pass the same checks)
+  anchor    off | bob-studio                        (optional; default off) the cached Bob studio presenter: a brand
+                                                     pack's anchor phrases and curated shot, in the narration's one
+                                                     voice track (anchor.py); news only, never crime/deaths
+  aspect    vertical | horizontal                   (optional; default vertical) the layout profile (profile.py):
+                                                     vertical 1080x1920 unchanged, horizontal 1920x1080 16:9 (no
+                                                     social rail; its own scene and caption bands)
   engine    remotion | hyperframes                  (optional) the film engine: a director's, else the program's,
                                                      else the format's, else the pack's, else remotion (compose.py)
   review    always | until:<n>                      (optional) composed films only: held for a person's review
@@ -43,7 +51,7 @@ import json
 import pathlib
 import re
 
-from tt_shorts import meta, swipe, voices
+from tt_shorts import meta, profile, swipe, voices
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DIR = ROOT / "formats"
@@ -58,12 +66,13 @@ SFX = ("off", "on", "meaning")
 THEME_MODES = ("default", "auto")  # or a theme's name (brand.json themes)
 ENGINES = ("remotion", "hyperframes")  # the two film engines (compose.py); remotion is the default
 DEFAULT_ENGINE = "remotion"
+ANCHOR_MODES = ("off", "bob-studio")  # anchor.py: the cached studio presenter (news only)
 OPTIONAL = ("engine", "review", "style")  # keys a format may set or leave to the program, director or pack
 DEFAULT_REVIEW = "always"  # a composed film is held for a person unless its program or format says otherwise
 DEFAULTS = {"look": "auto", "captions": "page", "transition": "auto", "outro": swipe.DEFAULT_OUTRO, "voice": "family",
-            "music": "family", "sfx": "off", "platform": "shorts", "min_seconds": 18, "max_seconds": 45,
-            "theme": "default", "beats": "on", "chapters": "off"}
-RENDER_KEYS = ("sfx", "beats", "chapters")  # passed to props.build as they are (render_keys)
+           "music": "family", "sfx": "off", "platform": "shorts", "min_seconds": 18, "max_seconds": 330,
+           "theme": "default", "beats": "on", "chapters": "off", "anchor": "off", "aspect": "vertical"}
+RENDER_KEYS = ("sfx", "beats", "chapters", "anchor", "aspect")  # passed to props.build as they are (render_keys)
 BUILTIN = {
     "news": {"label": "ამბავი: სტანდარტული", "about": "The default news Short: look and voice by category, "
              "two-line captions that never move."},
@@ -121,6 +130,10 @@ def validate(name, f):
         bad("theme", f["theme"], THEME_MODES + tuple(themes))
     if not (0 < f["min_seconds"] < f["max_seconds"] <= 900):
         raise FormatError(f"format {name!r}: need 0 < min_seconds < max_seconds <= 900")
+    if f["anchor"] not in ANCHOR_MODES:
+        bad("anchor", f["anchor"], ANCHOR_MODES)
+    if f["aspect"] not in profile.names():
+        bad("aspect", f["aspect"], profile.names())
     if "engine" in f:
         engine_value(f["engine"], f"format {name!r}", FormatError)
     if "review" in f:
@@ -179,5 +192,5 @@ def get(name="news", **overrides):
 
 
 def render_keys(fmt):
-    """The format keys props.build takes as they are: {beats, chapters}."""
+    """The format keys props.build takes as they are: {sfx, beats, chapters, anchor, aspect}."""
     return {k: fmt.get(k, DEFAULTS[k]) for k in RENDER_KEYS}

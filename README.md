@@ -57,6 +57,8 @@ python -m tt_shorts.engine write  --source tbilisi-today --ref 24886 [--brand tb
 python -m tt_shorts.engine write  --program law --source ordo --ref constitution:17   # any source in: explainer, law, blog
 python -m tt_shorts.engine check  <story.json> --sources <story>.sources.json
 python -m tt_shorts.engine render <story.json> --format news [--look kinetic] [--captions roll] [--voice warm] [--outro loop]
+python -m tt_shorts.engine render <story.json> --format news-anchor --aspect vertical
+                                                                   # cached studio anchor intro/sign-off (pack vertical-only)
 python -m tt_shorts.engine still  <story.json>                     # one PNG per scene, no video
 python -m tt_shorts.engine qa     <file.mp4>                       # size, length, loudness, the probe + a contact sheet
 python -m tt_shorts.engine probe  <story.json> [--look all]        # where every text really is, per scene (free)
@@ -124,9 +126,11 @@ python -m tt_shorts.engine voices --story <story.json>             # Gemini tone
   package (`media-use` left out). `veasy:make-video` says which way a request goes and which skill wins where they
   overlap (captions: `captions.py`; media: Veasy's media layer).
 - **Formats** (`tt_shorts/formats.py`, `formats/*.json`): a show is a named set of choices (look, captions,
-  transition, outro, voice, music, platform, length window). Built-in: `news`, `news-roll`. A new show is a JSON
-  file, no code. Which show uses which format is the owner's and the agent's decision. A format works for every
-  brand.
+  transition, outro, voice, music, platform, length window). Built-in: `news`, `news-roll`; `formats/news-anchor.json`
+  adds the cached `studio-v1` anchor presenter (`tt_shorts/anchor.py`; Bob-modeled studio set, refined Grab3D
+  presenters, 18–330 s window; the pack is vertical-only, so horizontal `news-anchor` falls back to plain news with a
+  warning). `--aspect horizontal` gives the 16:9 profile for regular renders. A new show is a JSON file, no code.
+  Which show uses which format is the owner's and the agent's decision. A format works for every brand.
 - **Sources** (`tt_shorts/sources/`): where a story's facts come from. `tbilisi-today` (ref = a D1 cluster id),
   `text` (ref = a JSON file `{"cluster": {...}, "articles": [...]}`, for any client), `url` (a web page: trafilatura
   or a stdlib extractor), `pdf` (pypdf or pdftotext), `ordo` (Georgian law from matsne.gov.ge through

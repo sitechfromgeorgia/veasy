@@ -49,7 +49,7 @@ You don't need to specify formats, engines, looks, or directors. From your sente
 2. **Style**: if `--style` is omitted, `variety.pick_style` chooses the least-used style permitted for that brand and program.
 3. **Engine**: Remotion for high-volume data/news brushes; HyperFrames for composed fiction/fables. See `veasy:compose`.
 4. **Director, Look & Theme**: picked from the style's invariants (`picks.directors`, `picks.looks`) and brand theme. See `veasy:directors`.
-5. **Format & Duration**: default format for the program, scaled to target length (`short` 15-30s, `standard` 30-45s, `long` 45-60s). See `veasy:formats`.
+5. **Format & Duration**: default format for the program, scaled to target length (`short` 15-30s, `standard` 30-45s, `long` 45-60s; a numeric `--length` in seconds up to the format's window, e.g. 120 s for `news`/`news-anchor` which allow up to 330 s). The writer aims near the requested length inside the window. See `veasy:formats`.
 
 ---
 
@@ -109,7 +109,10 @@ python -m tt_shorts.engine make "bipi-draws" --brand sitech --yes
 - **Multi-platform publishing**: read `veasy:package` for `.srt`, covers, 4:5 carousels, teasers, and Telegram posts.
 - **Media licenses**: read `veasy:media` for official screenshots and illustrative images (news rule N13).
 - **Directed pacing**: read `veasy:directors` for pacing, hook, and motif constraints.
-- **Show formats**: read `veasy:formats` for show formats (news, explainer, showcase, story, number, digest).
+- **Show formats**: read `veasy:formats` for show formats (news, news-anchor, explainer, showcase, story, number, digest).
+  For a studio-anchor news Short use the single trigger `--format news-anchor` (`engine render`, `still`, `plan`,
+  `probe`, `queue add`): the brand's cached Bob studio presenter greets over the hook and signs off before the end
+  card; the writer never writes anchor lines or the code-only `anchor` scene. `news` stays unchanged.
 
 ---
 

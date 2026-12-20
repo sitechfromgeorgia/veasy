@@ -72,13 +72,13 @@ def scenes(p, rows):
     return out
 
 
-def sheet(files, rows, target):
+def sheet(files, rows, target, half=HALF):
     """A contact sheet: each still at half size, COLUMNS a row, its scene, type and times under it -> target."""
     from PIL import Image, ImageDraw, ImageFont
     n = len(files)
     cols = max(1, min(COLUMNS, n))
     lines = (n + cols - 1) // cols
-    w, h = HALF
+    w, h = half
     im = Image.new("RGB", (cols * w + (cols + 1) * GAP, lines * (h + LABEL) + (lines + 1) * GAP), (24, 24, 24))
     draw = ImageDraw.Draw(im)
     try:
@@ -88,7 +88,7 @@ def sheet(files, rows, target):
     for k, (f, r) in enumerate(zip(files, rows)):
         x, y = GAP + (k % cols) * (w + GAP), GAP + (k // cols) * (h + LABEL + GAP)
         with Image.open(f) as still:
-            im.paste(still.convert("RGB").resize(HALF, Image.Resampling.LANCZOS), (x, y))
+            im.paste(still.convert("RGB").resize(half, Image.Resampling.LANCZOS), (x, y))
         draw.text((x + 4, y + h + 8), f"{r['scene']} {r['type']}  {r['from'] / speech.FPS:.1f}-{r['to'] / speech.FPS:.1f}s",
                   fill=(230, 230, 230), font=font)
     target = pathlib.Path(target)
@@ -115,7 +115,9 @@ def run(story_path, fmt, look=None, director=None, out=None, with_probe=True):
     rows = motion["timeline"]
     st = p["style"]
     result = {"story": str(pathlib.Path(story_path).resolve()), "format": fmt["name"], "look": p["variant"],
-              "theme": p["theme"],
+              "theme": p["theme"], "aspect": p.get("aspect", fmt.get("aspect", "vertical")),
+              "profile": p.get("profile"), "width": p.get("width", 1080), "height": p.get("height", 1920),
+              **({"anchor": p["anchor"]} if p.get("anchor") is not None else {}),
               "director": st.get("director"), "seconds": round(p["durationInFrames"] / speech.FPS, 1),
               "variety": {**{k: st[k] for k in ("hook", "motif", "enter") if k in st}, "transition": p["transition"],
                           "music": p["music"], "current": st.get("current")},
@@ -134,7 +136,7 @@ def run(story_path, fmt, look=None, director=None, out=None, with_probe=True):
         done = {}
         try:
             per, done = probe.run_jobs([job])
-            judged = probe.judge(per[0], work / "public", frames)
+            judged = probe.judge(per[0], work / "public", frames, profile=p.get("profile"))
         except probe.ProbeError as e:  # an unchecked layout is a problem, as in a render
             lines = [x for x in str(e).splitlines() if x.strip()] or ["no result"]
             judged = {"problems": [f"probe error: {lines[-1][:300]}"], "texts": 0, "files": []}
@@ -145,12 +147,16 @@ def run(story_path, fmt, look=None, director=None, out=None, with_probe=True):
         result["stills"] = judged["files"]
         if len(judged["files"]) == len(rows):
             target = pathlib.Path(out) if out else store.plan_sheet_path(store.render_path(
-                brand.of(story)["name"], story["id"], fmt["name"], p["variant"], fmt["captions"]))
+                brand.of(story)["name"], story["id"], fmt["name"], p["variant"], fmt["captions"],
+                aspect=fmt.get("aspect", "vertical")))
             if not out and p["theme"] != brand.of(story)["default_theme"]:  # beside the default theme's sheet
                 target = target.with_name(target.name.replace(".plan.", f".{p['theme']}.plan."))
-            result["sheet"] = str(sheet(judged["files"], rows, target).resolve())
+            half = (max(1, p.get("width", 1080) // 2), max(1, p.get("height", 1920) // 2))
+            result["sheet"] = str(sheet(judged["files"], rows, target, half=half).resolve())
     result["problems"] = problems
     result["warnings"] = motion["warnings"] + [w for w in [(p.get("novelty") or {}).get("warning")] if w] \
         + brand.theme_problems(brand.of(story, p["theme"]))  # a preview theme: shown here, refused by a render
+    if (p.get("anchor") or {}).get("enabled") is False and p["anchor"].get("warning"):
+        result["warnings"].append("anchor: " + p["anchor"]["warning"])
     result["took"] = round(time.time() - t0, 1)
     return result

@@ -6,31 +6,29 @@
 // film) the scene is the same card on the plain canvas. Colors are read inside the component (brand.ts bindings).
 import React from "react";
 import { interpolate, Loop, OffthreadVideo, staticFile, useCurrentFrame } from "remotion";
-import { alpha, CANVAS, FONT, INK, LINE_STRONG, MUTED, PANEL, RADIUS, RAIL_X, SCENE_BOTTOM, SCENE_TOP, SIDE, W, H } from "../brand";
+import { alpha, CANVAS, FONT, H, HAS_RAIL, INK, LINE_STRONG, MUTED, PANEL, RADIUS, RAIL_X, SCENE_BOTTOM, SCENE_TOP, SIDE, W } from "../brand";
 import { marked } from "../marker";
 import type { Scene } from "../types";
 import { Dot, fitSize, In, Kicker, useTheme } from "../ui";
 
-const INNER = W - 2 * SIDE;
 const CARD = 0.92; // the card's opacity: solid enough that any plate pixel under it keeps the text at >= 13:1
 const PAD = 40;
 const SCRIM = 0.45; // the canvas over the clip: a plate's white is the pack's ink, and a ground that bright overpowers the card
 // Where the scene's own box sits on the page, and the box the clip fills (page pixels). The clip is drawn at page
 // coordinates, so a plate pixel (x, y) shows at the page's (x, y) in every look; only the clipping box differs:
 // editorial and kinetic: the scene band across the frame's width; cards: the card down to its footer line.
-const ORIGIN = { flat: [SIDE, SCENE_TOP], cards: [98, 298] } as const; // NewsShort.tsx: SIDE - 16 + border + CARD_PAD
-const CLIP = { flat: [0, SCENE_TOP, W, SCENE_BOTTOM], cards: [50, 250, 1030, 1274] } as const; // x0, y0, x1, y1
-
-export const Plate: React.FC<{ s: Scene; inner?: number }> = ({ s, inner = INNER }) => {
+export const Plate: React.FC<{ s: Scene; inner?: number }> = ({ s, inner = W - 2 * SIDE }) => {
   const { v } = useTheme();
   const frame = useCurrentFrame();
   const p = s.plate;
   const base = v === "cards" ? PANEL : CANVAS;
   const layout = p?.layout ?? "mid";
   // below y=1100 no text goes right of x=940 (the like/share rail): the low card ends left of it
-  const [ox, oy] = v === "cards" ? ORIGIN.cards : ORIGIN.flat;
-  const [x0, y0, x1, y1] = v === "cards" ? CLIP.cards : CLIP.flat;
-  const width = layout === "low" ? Math.min(inner, RAIL_X - ox) : inner;
+  const cards = v === "cards";
+  // cards origin: SIDE - 16 + border 2 + CARD_PAD 48; clip: card inset 2 down to its footer line (media.tsx)
+  const [ox, oy] = cards ? [SIDE + 34, SCENE_TOP + 50] : [SIDE, SCENE_TOP];
+  const [x0, y0, x1, y1] = cards ? [SIDE - 14, SCENE_TOP + 2, W - SIDE + 14, SCENE_BOTTOM - 106] : [0, SCENE_TOP, W, SCENE_BOTTOM];
+  const width = layout === "low" && HAS_RAIL && RAIL_X !== null ? Math.min(inner, RAIL_X - ox) : inner;
   const text = s.headline ?? "";
   const size = fitSize([text], width - 2 * PAD, 96, 48);
   const place: React.CSSProperties =

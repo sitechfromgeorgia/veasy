@@ -1,0 +1,354 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>html,body{margin:0;background:#050608;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+</head><body><canvas id="stage"></canvas>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const canvas = document.getElementById('stage');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.02;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.setPixelRatio(1);
+renderer.setSize(720, 1280, false);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x06080b);
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.035).texture;
+scene.environmentIntensity = 0.36;
+
+function texFromCanvas(paint, w, h) {
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  paint(cv.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+// Blank glowing video wall: restrained slate/blue-grey light fields with soft abstract studio graphics
+// (no text, logos, maps or facts). Kept dark enough for white hook text over any Remotion scrim.
+function wallTexture(kind) {
+  return texFromCanvas((ctx, w, h) => {
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, '#1d3149');
+    g.addColorStop(0.48, '#294766');
+    g.addColorStop(1, '#122033');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+    const blobs = [
+      [.16,.34,.30,'#5a7f9f'],[.48,.28,.24,'#6f8aa1'],[.82,.38,.30,'#4d7294'],[.30,.76,.34,'#36556f'],[.72,.74,.28,'#4f657a'],
+    ];
+    for (const [x,y,r,col] of blobs) {
+      const rg = ctx.createRadialGradient(x*w,y*h,0,x*w,y*h,r*w);
+      rg.addColorStop(0, col); rg.addColorStop(.42, col+'88'); rg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = rg; ctx.fillRect(0,0,w,h);
+    }
+    // soft abstract studio graphics: wide slate-blue light bars and a gentle luminous band (no glyphs)
+    const bar = (x, y, bw, bh, a) => {
+      const lg = ctx.createLinearGradient(x*w, 0, (x+bw)*w, 0);
+      lg.addColorStop(0, `rgba(160,196,226,0)`);
+      lg.addColorStop(.35, `rgba(160,196,226,${a})`);
+      lg.addColorStop(.65, `rgba(190,215,238,${a})`);
+      lg.addColorStop(1, `rgba(160,196,226,0)`);
+      ctx.fillStyle = lg; ctx.fillRect(x*w, y*h, bw*w, bh*h);
+    };
+    bar(.05,.16,.30,.035,.14); bar(.66,.22,.28,.03,.13); bar(.08,.64,.26,.03,.11); bar(.60,.70,.30,.028,.10); bar(.38,.08,.16,.02,.10);
+    // gentle diagonal sheen across the wall
+    const d = ctx.createLinearGradient(0, h*.1, w, h*.8);
+    d.addColorStop(0,'rgba(200,224,245,0)'); d.addColorStop(.42,'rgba(200,224,245,0.07)');
+    d.addColorStop(.55,'rgba(200,224,245,0.04)'); d.addColorStop(1,'rgba(200,224,245,0)');
+    ctx.fillStyle = d; ctx.fillRect(0,0,w,h);
+    ctx.fillStyle = 'rgba(5,9,15,0.36)'; ctx.fillRect(0,0,w,h);
+  }, 1024, 512);
+}
+
+// Neutralize the businessman's orange tie, pocket square and buttons to restrained charcoal/slate; skin and suit untouched.
+// The accessories are isolated by a UV-space mask rasterized from the triangles that sit on the chest front.
+function neutralizeManTexture(gltf) {
+  let skinned = null;
+  gltf.scene.traverse((o) => { if (o.isSkinnedMesh) skinned = o; });
+  const m = skinned?.material, tex = m?.map, img = tex?.image, geo = skinned?.geometry;
+  if (!img || !geo) return;
+  const pos = geo.attributes.position, uv = geo.attributes.uv;
+  if (!pos || !uv) return;
+  const w = img.width, h = img.height;
+  const maskCv = document.createElement('canvas'); maskCv.width = w; maskCv.height = h;
+  const mctx = maskCv.getContext('2d'); mctx.fillStyle = '#000'; mctx.fillRect(0, 0, w, h); mctx.fillStyle = '#fff';
+  const inTie = (x, y, z) => Math.abs(x) < 0.09 && y > 1.01 && y < 1.51 && z > 0.025;
+  const inPocket = (x, y, z) => x > 0.065 && x < 0.26 && y > 1.23 && y < 1.50 && z > 0.02;
+  const point = (i) => [pos.getX(i), pos.getY(i), pos.getZ(i)];
+  const paintTri = (ia, ib, ic) => {
+    const a = point(ia), b = point(ib), c = point(ic);
+    // only triangles wholly on the accessories: never shirt collar, neck or skin
+    const tie = inTie(...a) && inTie(...b) && inTie(...c);
+    const pocket = inPocket(...a) && inPocket(...b) && inPocket(...c);
+    if (!tie && !pocket) return;
+    mctx.beginPath();
+    mctx.moveTo(uv.getX(ia) * w, uv.getY(ia) * h);
+    mctx.lineTo(uv.getX(ib) * w, uv.getY(ib) * h);
+    mctx.lineTo(uv.getX(ic) * w, uv.getY(ic) * h);
+    mctx.closePath(); mctx.fill();
+  };
+  const idx = geo.index;
+  if (idx) { for (let t = 0; t < idx.count; t += 3) paintTri(idx.getX(t), idx.getX(t + 1), idx.getX(t + 2)); }
+  else { for (let t = 0; t + 2 < pos.count; t += 3) paintTri(t, t + 1, t + 2); }
+  const mask = mctx.getImageData(0, 0, w, h).data;
+
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const ctx = cv.getContext('2d'); ctx.drawImage(img, 0, 0);
+  const im = ctx.getImageData(0, 0, w, h), d = im.data;
+  for (let i = 0; i < d.length; i += 4) {
+    if (mask[i] < 12) continue;
+    const r = d[i], g = d[i+1], b = d[i+2];
+    const L = 0.2126*r + 0.7152*g + 0.0722*b;
+    // preserve pattern/shading luminance as cool charcoal-slate, matching the suit
+    const k = mask[i] / 255;
+    d[i] = Math.min(255, r * (1 - k) + L * 0.60 * k);
+    d[i+1] = Math.min(255, g * (1 - k) + L * 0.72 * k);
+    d[i+2] = Math.min(255, b * (1 - k) + L * 0.96 * k);
+  }
+  ctx.putImageData(im, 0, 0);
+  const nt = new THREE.CanvasTexture(cv);
+  nt.flipY = tex.flipY; nt.wrapS = tex.wrapS; nt.wrapT = tex.wrapT; nt.colorSpace = tex.colorSpace; nt.anisotropy = tex.anisotropy;
+  m.map = nt; m.needsUpdate = true;
+}
+
+const loader = new GLTFLoader();
+const load = (u) => new Promise((res, rej) => loader.load(u, res, undefined, rej));
+const [studioG, womanG, manG] = await Promise.all([
+  load('/studio3d/bob-studio.glb'),
+  load('/shared3d/business-woman-rigged.glb'),
+  load('/shared3d/businessman-rigged.glb'),
+]);
+
+const studio = studioG.scene;
+scene.add(studio);
+studio.traverse((o) => { if (o.isCamera || o.isLight) o.visible = false; });
+const wallMat = new THREE.MeshStandardMaterial({ color: 0x030509, roughness: 0.62, metalness: 0.04,
+  emissive: 0xffffff, emissiveMap: wallTexture('wall'), emissiveIntensity: 0.96 });
+const glowMat = (hex, power) => new THREE.MeshStandardMaterial({ color: 0x090c12, roughness: 0.35, metalness: 0.1,
+  emissive: hex, emissiveIntensity: power });
+const studioMats = {
+  floor: new THREE.MeshStandardMaterial({ color: 0x181b20, roughness: 0.40, metalness: 0.22 }),
+  back_wall: new THREE.MeshStandardMaterial({ color: 0x14171d, roughness: 0.88, metalness: 0.02 }),
+  back_trim: new THREE.MeshStandardMaterial({ color: 0x24272d, roughness: 0.5, metalness: 0.25 }),
+  monitor_back: new THREE.MeshStandardMaterial({ color: 0x0b0d12, roughness: 0.85, metalness: 0.04 }),
+  monitors: wallMat,
+  monitor_frame: new THREE.MeshStandardMaterial({ color: 0x0c0e13, roughness: 0.34, metalness: 0.68 }),
+  desk_top: new THREE.MeshStandardMaterial({ color: 0x121419, roughness: 0.70, metalness: 0.05 }),
+  desk_panel: new THREE.MeshStandardMaterial({ color: 0x090b0f, roughness: 0.78, metalness: 0.04 }),
+  desk_base: new THREE.MeshStandardMaterial({ color: 0x08090c, roughness: 0.78, metalness: 0.03 }),
+  desk_trim: new THREE.MeshStandardMaterial({ color: 0x0d0f13, roughness: 0.70, metalness: 0.08 }),
+  desk_led: glowMat(0x8fb3d6, 1.05),
+  desk_plate: new THREE.MeshStandardMaterial({ color: 0x15181e, roughness: 0.60, metalness: 0.12 }),
+  side_glow_l: glowMat(0x638bb0, 0.82),
+  side_glow_r: glowMat(0x638bb0, 0.82),
+  riser: new THREE.MeshStandardMaterial({ color: 0x0c0d11, roughness: 0.55, metalness: 0.05 }),
+};
+studio.traverse((o) => {
+  if (!o.isMesh) return;
+  const m = studioMats[o.name] || new THREE.MeshStandardMaterial({ color: 0x1a1d24, roughness: 0.7 });
+  o.material = m;
+  if (o.name === 'monitors' && !o.geometry.attributes.uv) {
+    // Bob's box has no UVs; map the blank video wall texture across its face.
+    const g = o.geometry, pos = g.attributes.position;
+    if (pos) {
+      g.computeBoundingBox();
+      const bb = g.boundingBox, uv = new Float32Array(pos.count * 2);
+      for (let k = 0; k < pos.count; k++) {
+        uv[k * 2] = (pos.getX(k) - bb.min.x) / Math.max(1e-6, bb.max.x - bb.min.x);
+        uv[k * 2 + 1] = (pos.getY(k) - bb.min.y) / Math.max(1e-6, bb.max.y - bb.min.y);
+      }
+      g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    }
+  }
+  o.castShadow = true; o.receiveShadow = true;
+});
+
+neutralizeManTexture(manG);
+
+function prepAnchor(gltf) {
+  const root = gltf.scene;
+  root.traverse((o) => {
+    if (o.isMesh) {
+      o.castShadow = true; o.receiveShadow = false; o.frustumCulled = false;
+      if (o.isSkinnedMesh) { o.material.roughness = 0.68; o.material.metalness = 0.0; }
+    }
+  });
+  scene.add(root);
+  const bones = {};
+  root.traverse((o) => { if (o.isBone) bones[o.name] = o; });
+  let skinned = null; root.traverse((o) => { if (o.isSkinnedMesh) skinned = o; });
+  return { root, bones, skinned, rest: Object.fromEntries(Object.entries(bones).map(([n,b]) => [n, b.quaternion.clone()])) };
+}
+const anchors = { a: prepAnchor(womanG), b: prepAnchor(manG) };
+anchors.a.root.position.set(-0.525, 0.6, 1.86);
+anchors.b.root.position.set(0.675, 0.6, 1.86);
+
+// lights: soft warm key, cool fill, subtle rim; dark studio walls with an emissive video wall
+scene.add(new THREE.HemisphereLight(0xb4c5dc, 0x17130f, 0.48));
+const key = new THREE.DirectionalLight(0xfff0dc, 2.05);
+key.position.set(-2.2, 4.4, -1.4);
+key.target.position.set(-0.35, 1.7, 1.9);
+scene.add(key, key.target);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+key.shadow.camera.left = -3.0; key.shadow.camera.right = 3.0; key.shadow.camera.top = 3.4; key.shadow.camera.bottom = -1.2;
+key.shadow.camera.near = 0.5; key.shadow.camera.far = 12;
+key.shadow.bias = -0.0005; key.shadow.normalBias = 0.025;
+
+const fill = new THREE.DirectionalLight(0xd0dceb, 0.72);
+fill.position.set(2.4, 2.5, -1.1);
+fill.target.position.set(-0.2, 1.75, 1.9);
+scene.add(fill, fill.target);
+
+const rim = new THREE.DirectionalLight(0xcadcf2, 0.92);
+rim.position.set(1.6, 3.5, 4.1);
+rim.target.position.set(0.0, 1.75, 1.9);
+scene.add(rim, rim.target);
+
+// soft bounce from the screen wall (not a visible lamp): broad low-intensity point light on the camera side of the wall
+const wallBounce = new THREE.PointLight(0x7fa6cf, 3.2, 5.5, 2);
+wallBounce.position.set(0.0, 2.15, 2.55);
+scene.add(wallBounce);
+const warmKick = new THREE.PointLight(0xffd9b0, 3.0, 4.0, 2);
+warmKick.position.set(-1.5, 2.25, -0.25);
+scene.add(warmKick);
+
+const camera = new THREE.PerspectiveCamera(30, 9/16, 0.05, 40);
+
+// Head-local lip-seam centre, calibrated from the posed face mesh (centimetres in the armature's bone space).
+const MOUTH_LOCAL = {
+  a: [0.8421959510574981, 6.2021338429464965, 11.243037483897327],
+  b: [0.3334543740427165, 3.982479950139677, 7.633033843441126],
+};
+
+const SHOTS = {
+  a_monitor_push: {
+    anchor: 'a', cam: [-0.42, 1.80, -1.08], look: [-0.42, 1.885, 1.86], fov: 29,
+    yaw: 0.035, pose: { headX: 0.055, headY: -0.015, spineX: 0.02, spineY: 0.015, arm: 0.0 },
+  },
+  a_desk_pan: {
+    anchor: 'a', cam: [-1.05, 1.68, -1.55], look: [-0.34, 1.88, 1.86], fov: 29,
+    yaw: -0.045, pose: { headX: -0.035, headY: 0.03, spineX: -0.025, spineY: -0.025, arm: 0.025 },
+  },
+  b_monitor_pan: {
+    anchor: 'b', cam: [1.42, 1.94, -1.18], look: [0.58, 2.02, 1.86], fov: 29,
+    yaw: -0.04, pose: { headX: 0.045, headY: 0.025, spineX: 0.02, spineY: 0.025, arm: -0.01 },
+  },
+  b_desk_static: {
+    anchor: 'b', cam: [0.675, 1.86, -0.62], look: [0.675, 2.01, 1.86], fov: 29,
+    yaw: 0.02, pose: { headX: -0.03, headY: -0.015, spineX: 0.0, spineY: -0.01, arm: 0.015 },
+  },
+};
+
+function poseAnchor(anchor, shotId, cfg) {
+  for (const [n, b] of Object.entries(anchor.bones)) b.quaternion.copy(anchor.rest[n]);
+  anchor.root.rotation.set(0, Math.PI + cfg.yaw, 0);
+  const turn = (n, x, y, z) => { const b = anchor.bones[n]; if (b) { b.rotateX(x); b.rotateY(y); b.rotateZ(z); } };
+  const arm = cfg.pose.arm;
+  turn('LeftArm', -0.54, 0.0, 0.28); turn('RightArm', -0.54, 0.0, -0.28);
+  turn('LeftForeArm', -0.24 + arm, 0.0, -0.08); turn('RightForeArm', -0.24 + arm, 0.0, 0.08);
+  turn('Spine01', cfg.pose.spineX * 0.5, cfg.pose.spineY * 0.5, 0);
+  turn('Spine02', cfg.pose.spineX * 0.5, cfg.pose.spineY * 0.5, 0);
+  turn('Head', cfg.pose.headX, cfg.pose.headY, 0);
+}
+
+// Project the rigid lip-seam point to screen pixels, with its local right axis for mouth roll.
+function projectedMouth(anchorKey, width, height) {
+  const a = anchors[anchorKey], head = a.bones.Head;
+  head.updateWorldMatrix(true, false);
+  const lp = new THREE.Vector3(...MOUTH_LOCAL[anchorKey]);
+  const world = lp.clone().applyMatrix4(head.matrixWorld);
+  const worldR = new THREE.Vector3(lp.x + 1, lp.y, lp.z).applyMatrix4(head.matrixWorld);
+  const ndc = world.clone().project(camera);
+  const ndcR = worldR.clone().project(camera);
+  const x = (ndc.x + 1) / 2 * width, y = (1 - ndc.y) / 2 * height;
+  const xr = (ndcR.x + 1) / 2 * width, yr = (1 - ndcR.y) / 2 * height;
+  const pxPerCm = Math.hypot(xr - x, yr - y);
+  return { x, y, pxPerM: pxPerCm * 100, roll: Math.atan2(yr - y, xr - x), world: world.toArray() };
+}
+
+function softEllipse(ctx, cx, cy, rx, ry, roll, stops) {
+  ctx.save();
+  ctx.translate(cx, cy); ctx.rotate(roll); ctx.scale(Math.max(0.1, rx), Math.max(0.1, ry));
+  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+  for (const [t, c] of stops) g.addColorStop(t, c);
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+// 2D soft mouth opening over the rendered clean still; same centre and size for closed/mid/open.
+function drawMouth(ctx, p, state, kind) {
+  if (!p || !Number.isFinite(p.x)) return;
+  const w = p.pxPerM * (kind === 'a' ? 0.0335 : 0.037);
+  const h = state === 'open' ? w * 0.43 : state === 'mid' ? w * 0.24 : Math.max(2.4, w * 0.065);
+  const rx = w / 2, ry = h / 2;
+  // warm lip rim / soft shadow under the opening
+  if (state !== 'closed') {
+    softEllipse(ctx, p.x, p.y + 0.6, rx + 1.8, ry + 2.0, p.roll, [
+      [0, 'rgba(128,64,58,0.22)'], [0.72, 'rgba(124,60,55,0.30)'], [0.92, 'rgba(110,50,48,0.12)'], [1, 'rgba(110,50,48,0)'],
+    ]);
+  }
+  // dark interior (closed: a subtle seam shadow; mid/open: a modest soft-edged opening)
+  const dark = state === 'closed' ? 0.62 : state === 'mid' ? 0.93 : 0.97;
+  softEllipse(ctx, p.x, p.y, rx * (state === 'closed' ? 0.94 : 1), ry, p.roll, [
+    [0, `rgba(16,7,9,${dark})`], [0.62, `rgba(25,9,12,${dark})`],
+    [0.86, `rgba(48,18,20,${dark * 0.62})`], [1, 'rgba(48,18,20,0)'],
+  ]);
+  if (state !== 'closed') {
+    // subtle upper teeth / inner lip sheen, kept very soft and small
+    const teeth = state === 'open' ? 0.24 : 0.13;
+    softEllipse(ctx, p.x - 0.3, p.y - ry * 0.35, rx * 0.55, Math.max(1.0, ry * 0.30), p.roll, [
+      [0, `rgba(224,216,201,${teeth})`], [0.65, `rgba(214,202,187,${teeth * 0.5})`], [1, 'rgba(214,202,187,0)'],
+    ]);
+    // faint lower-lip highlight
+    softEllipse(ctx, p.x + 0.4, p.y + ry * 0.92, rx * 0.62, Math.max(1.2, ry * 0.28), p.roll, [
+      [0, 'rgba(232,168,156,0.16)'], [0.7, 'rgba(220,150,140,0.08)'], [1, 'rgba(220,150,140,0)'],
+    ]);
+  }
+}
+
+let lastInfo = null;
+window.renderStill = async (opts) => {
+  const { shot = 'a_monitor_push', mouth = 'closed', width = 720, height = 1280 } = opts || {};
+  const cfg = SHOTS[shot] || SHOTS.a_monitor_push;
+  renderer.setSize(width, height, false);
+  renderer.setViewport(0, 0, width, height);
+  camera.aspect = width / height;
+  camera.fov = cfg.fov;
+  camera.position.set(...cfg.cam);
+  camera.lookAt(new THREE.Vector3(...cfg.look));
+  camera.updateProjectionMatrix();
+  camera.updateMatrixWorld(true);
+  for (const key of ['a', 'b']) {
+    const a = anchors[key];
+    const active = key === cfg.anchor;
+    a.root.visible = active;
+    if (active) {
+      poseAnchor(a, shot, cfg);
+      a.root.updateMatrixWorld(true);
+    }
+  }
+  scene.updateMatrixWorld(true);
+  renderer.render(scene, camera);
+
+  const out = document.createElement('canvas'); out.width = width; out.height = height;
+  const ctx = out.getContext('2d');
+  ctx.drawImage(renderer.domElement, 0, 0, width, height);
+  const p = projectedMouth(cfg.anchor, width, height);
+  if (mouth !== 'none') drawMouth(ctx, p, mouth, cfg.anchor);
+  lastInfo = { shot, mouth, width, height, mouthPx: [p.x, p.y], pxPerM: p.pxPerM, roll: p.roll, cam: cfg.cam, fov: cfg.fov };
+  return { dataURL: out.toDataURL('image/png'), info: lastInfo };
+};
+window.lastInfo = () => lastInfo;
+window.__ready = true;
+</script></body></html>

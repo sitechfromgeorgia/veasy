@@ -191,8 +191,14 @@ class Outro(unittest.TestCase):
     def test_remotion_agrees(self):  # the chip's place is the safe zone's; the loop's length is swipe's
         src = (ROOT / "remotion" / "src" / "outro.tsx").read_text(encoding="utf-8")
         self.assertEqual(int(re.search(r"export const LOOP = (\d+);", src).group(1)), round(swipe.LOOP_SECONDS * FPS))
-        self.assertGreaterEqual(int(re.search(r"CHIP_BOTTOM = SCENE_BOTTOM - (\d+);", src).group(1)), 0)  # above the captions
-        self.assertIn("RAIL_X - left", src)  # left of the like/share rail
+        # the chip's top is below the scene band's foot (above the captions) in the active profile
+        top = re.search(r"const top = SCENE_BOTTOM - (\d+) - CHIP_H;", src)
+        self.assertIsNotNone(top, "outro.tsx chip top must be anchored on SCENE_BOTTOM")
+        self.assertGreaterEqual(int(top.group(1)), 0)
+        chip_h = re.search(r"const CHIP_H = (\d+);", src)
+        self.assertIsNotNone(chip_h)
+        self.assertGreater(int(chip_h.group(1)), 0)
+        self.assertIn("HAS_RAIL && RAIL_X !== null ? RAIL_X - left", src)  # left of the like/share rail
         types = (ROOT / "remotion" / "src" / "types.ts").read_text(encoding="utf-8")
         self.assertIn('export type Outro = "card" | "overlay" | "loop";', types)
 

@@ -5,12 +5,11 @@
 // y=1100 stays left of the rail (low()).
 import React from "react";
 import { Easing, interpolate, useCurrentFrame } from "remotion";
-import { fill, FONT, INK, LINE_STRONG, MUTED, RAIL_X, SIDE, W } from "../brand";
+import { fill, FONT, H, HAS_RAIL, INK, LINE_STRONG, MUTED, RAIL_X, SIDE, W } from "../brand";
 import type { Scene } from "../types";
 import { Dot, fitSize, Frame, In, Kicker, useOpening, useTheme } from "../ui";
 
-const INNER = W - 2 * SIDE; // 952
-const low = (inner: number) => Math.min(inner, RAIL_X - (W - inner) / 2);
+const low = (inner: number) => (HAS_RAIL && RAIL_X !== null ? Math.min(inner, RAIL_X - (W - inner) / 2) : inner);
 const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 const easeOut = Easing.out(Easing.cubic);
 
@@ -32,10 +31,10 @@ const Tick: React.FC<{ t: number; size: number }> = ({ t, size }) => {
 
 /** agree: „მინიმუმ N“ large, a row of the counted member articles (N of them ink, the dot on the last), then each
  *  fact with a tick that draws as it comes in. No outlet is named. */
-export const Agree: React.FC<P> = ({ s, inner = INNER }) => {
+export const Agree: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const { props } = useTheme();
   const frame = useCurrentFrame();
-  const tight = inner < INNER - 40;
+  const tight = inner < W - 2 * SIDE - 40;
   const width = low(inner);
   const n = Math.max(0, s.n ?? 0);
   const total = Math.max(n, s.total ?? n);
@@ -89,16 +88,66 @@ export const Agree: React.FC<P> = ({ s, inner = INNER }) => {
 
 /** chapter: the story's number large with the total beside it, a segment per story (the done ones and this one ink,
  *  the dot on this one), its category as the kicker and its own hook lines. */
-export const Chapter: React.FC<P> = ({ s, inner = INNER }) => {
+export const Chapter: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const frame = useCurrentFrame();
   const opening = useOpening();
-  const tight = inner < INNER - 40;
+  const tight = inner < W - 2 * SIDE - 40;
+  const wide = W > H;
   const width = low(inner);
   const n = Math.max(1, s.n ?? 1), of = Math.max(n, s.of ?? n);
   const lines = s.lines ?? [];
   const numSize = tight ? 220 : 280;
   const size = fitSize(lines, width * 0.94, tight ? 104 : 120, 48);
   const grow = opening ? 1 : interpolate(frame, [6, 26], [0, 1], { ...clamp, easing: easeOut });
+  if (wide) {
+    // horizontal: big story number on the left, category + segment track + checked lines on the right
+    const hNum = tight ? 148 : 176;
+    const rightW = Math.max(240, Math.min(width, inner) - Math.round(hNum * 1.9) - 48);
+    const hSize = fitSize(lines.length ? lines : [""], rightW, tight ? 44 : 52, 28);
+    const hSeg = (rightW - (of - 1) * 16) / of;
+    return (
+      <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", justifyContent: "center" }}>
+        <In><Kicker text={s.kicker} /></In>
+        <div style={{ display: "flex", alignItems: "center", gap: 48, marginTop: tight ? 10 : 18 }}>
+          <div style={{ display: "flex", alignItems: "baseline", gap: 12, flex: "none" }}>
+            <In delay={2}>
+              <span style={{ fontFamily: FONT, fontWeight: 700, fontSize: hNum, lineHeight: 0.9, color: INK }}>{n}</span>
+            </In>
+            <In delay={6}>
+              <span style={{ fontFamily: FONT, fontWeight: 600, fontSize: Math.round(hNum * 0.36), lineHeight: 1, color: MUTED }}>/ {of}</span>
+            </In>
+          </div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ display: "flex", gap: 16 }}>
+              {Array.from({ length: of }, (_, i) => {
+                const on = i < n - 1 ? 1 : i === n - 1 ? grow : 0;
+                return (
+                  <div key={i} style={{ position: "relative", width: hSeg, height: 12, borderRadius: 6, background: LINE_STRONG }}>
+                    <div style={{ position: "absolute", left: 0, top: 0, height: 12, borderRadius: 6, width: hSeg * on, background: INK }} />
+                    {i === n - 1 && (
+                      <span style={{ position: "absolute", left: hSeg * on - 14, top: -8, transform: `scale(${0.6 + 0.4 * grow})` }}>
+                        <Dot size={28} pulse />
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <div style={{ marginTop: tight ? 12 : 18 }}>
+              {lines.map((l, i) => (
+                <In key={i} delay={10 + i * 5}>
+                  <div style={{ fontFamily: FONT, fontWeight: 700, fontSize: hSize, lineHeight: 1.16, color: INK, whiteSpace: "nowrap",
+                    maxWidth: rightW }}>
+                    {l}
+                  </div>
+                </In>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
   const seg = (width - (of - 1) * 16) / of;
   return (
     <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", justifyContent: "center" }}>

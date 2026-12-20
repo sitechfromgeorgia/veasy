@@ -26,17 +26,33 @@ format choice. The map itself needs no format key; see `veasy:write-script`.)
 | `beats` | `on` (a change inside every scene each 1.5-3 s on the words: items and labels come in when said, quotes and points light up a phrase a beat, the hook's rule, a stat's cells, a timeline's run and a map's camera step on), `off` (each scene's own stagger) | `on` |
 | `chapters` | `off`, `on` ("01 / 03" and a segmented bar where the progress rule was; chapters of 3+ scenes by code, the hook in chapter 1, a digest's chapter cards opening its stories; none when a video can't make two), `auto` (on from 40 s) | `off` |
 | `outro` | `card` (the end card: logo, QR, link, CTA), `overlay` (no end card: a QR/link/CTA chip slides in over the last scene), `loop` (the chip, then the last 0.5 s cross-fade into the hook's first frame: a seamless replay) | `card` |
+| `anchor` | `off`, `bob-studio` (`news-anchor` only): the cached Bob studio presenter from the brand's anchor phrases and curated shot (`tt_shorts/anchor.py`): greeting over the hook, code-only sign-off scene before `end`, one narration/voice track; optional pack `assets/anchor/<id>/`; falls back to plain news with a warning when absent/refused (crime/deaths/non-news) | `off` |
+| `aspect` | `vertical` (1080x1920, existing layout unchanged), `horizontal` (1920x1080, 16:9 profile: own scene/caption bands, no social rail); CLI `--aspect`, queue override; manifests get `-16x9` only horizontally | `vertical` |
 | `voice` | `family` (by category, from the brand pack) or a preset: `plain`, `anchor`, `warm`, `clear` (approved for tbilisi.today), `firm`, `documentary`, or a pack's own (`sitech`) | `family` |
 | `music` | `family` (by category), `off`, or a family: politics, economy, world, crime, sports, culture, tech, society | `family` |
 | `sfx` | `off`, `on`, `meaning`: short sound effects on the timeline (`tt_shorts/sfx.py`): a whoosh on a cut (a click on a plain `cut`), a pop when a mark or the outro chip lands, ticks while a stat counts and a soft thud as it settles, a blip as each bar grows. Synthesized by `tools/compose_sfx.py`; one constant level under the voice, no ducking, no risers; mixed by ffmpeg, so it is the same in every engine. `meaning`: sound follows what the film says: one main sound (`impact`) on the main moment (found by code: the big number settling, else the narration saying the idea's object, else the hook's mark, else 45 % of the film), 2-4 small ones in 30 s (the story's object gets one sound of its own, chosen by code from its material; a pop where a mark lands; the outro chip; a chart's first bar), nothing on a transition, and the music loop starts where a heavy hit lands on the main moment, at the same level (`tt_shorts/music_hits.py`) | `off` |
 | `platform` | the QR link's utm_source: `shorts`, `youtube`, `instagram`, `tiktok`, ... | `shorts` |
 | `theme` | `default` (the pack's default theme: today's look, nothing changes), `auto` (varied per video among the pack's allowed themes, least used lately), or a theme's name: `dark`, `light` (every pack the format is used with must have it) | `default` |
-| `min_seconds`, `max_seconds` | the length window a render must land in | 18, 45 |
+| `min_seconds`, `max_seconds` | the length window a render must land in; a format may set its own (`news`/`news-roll` and `news-anchor` default 18-330 s, longform 90-330 s, film 150-600 s, showcase 120-360 s) | 18, 330 |
 | `engine` (optional) | the film engine: `remotion` (the brush kit) or `hyperframes` (a composed film, `veasy:compose`); a director's or program's wins over the format's, the format's over the pack's | remotion |
 | `review` (optional) | composed films only: `always` (held for a person) or `until:<n>` (held until the brand has n approved in a row); a format's wins over the program's | always |
 
 `formats/story.json` is the `story` program's (18-45 s, the culture music bed, engine hyperframes).
 `engine options` → `film_engines` lists who sets which engine.
+
+Horizontal: `--aspect horizontal` on render/still/plan/probe/qa/steer or `queue add --aspect horizontal` (format key
+`aspect`, profiles in `tt_shorts/profile.py`; default `vertical`). `engine still <story> --aspect horizontal` is the
+free look at the 16:9 frame; vertical paths, timings and captions are unchanged. The cached `studio-v1` anchor shots
+are vertical only: `news-anchor --aspect horizontal` falls back to plain news with a warning (no cropped clip) until a
+16:9 anchor pack is baked.
+
+`news-anchor` (`formats/news-anchor.json`): the one trigger for a studio-anchor news video (`--format news-anchor`,
+or `queue add --format news-anchor`; brand `tbilisi-today`). Its window is 18-330 s; the writer aims 60-180 s unless
+`--length <seconds>` names a target. The writer never writes the `anchor` scene or anchor phrases; code inserts them
+and picks a shot/voice via `variety`/`anchor`; anchor loops cycle over long scenes. The default `news` format and
+program are unchanged (anchor off). `engine doctor` reports the pack present/absent. The cached `studio-v1` pack's
+studio set is modeled/exported with Bob 0.1.10 (`anchor/studio3d/bob-studio.pipe`), with refined Grab3D CC0
+presenters and a 1080p Three.js + ffmpeg bake.
 
 Built-in: `news` (all defaults) and `news-roll` (roll captions); `formats/explainer.json` (25-45 s) is the
 default of the explainer and law programs; `formats/number.json` (20-25 s) is the rubric „დღის ციფრი“'s and

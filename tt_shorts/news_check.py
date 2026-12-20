@@ -35,7 +35,7 @@ import re
 # (brushes/<type>.json) is allowed in news only once it is named here too.
 SCENE_TYPES = {"hook", "stat", "timeline", "where", "who", "points", "quote", "sources", "draw", "pair", "steps", "bars",
                "trend", "change", "sign", "end", "share", "rail", "compare", "link", "agree", "chapter", "ranking", "versus", "countdown", "calendar", "glossary", "checklist", "impact", "route", "budget",
-               "kinetic", "odometer", "chart", "sparkline", "gauge", "map-focus", "kpi-grid", "ticker"}
+               "kinetic", "odometer", "chart", "sparkline", "gauge", "map-focus", "kpi-grid", "ticker", "anchor"}
 # Scene types that are not news types: never in SCENE_TYPES (so N1 refuses them in news), allowed in a program that
 # says so. A plate is a made picture (plates.py): it decorates an idea, it never depicts an event.
 MADE_PICTURE_TYPES = {"plate"}
@@ -54,7 +54,7 @@ DEATHS = ("გარდაიცვალ", "გარდაცვალ", "გ�
           "მოკლეს", "მოკლულ", "მოიკლ", "დაიხრჩო", "მსხვერპლ")
 # an icon's name and a sign's verb are drawn, not read; em points at a text already on screen; style is a stat's motion
 NOT_SCREEN = ("type", "at", "icon", "verb", "em", "style", "n", "of", "total", "show", "media", "rank", "status", "state",
-              "art")  # counts code makes (agree, chapter) are not claims of the articles; a scene's `art` is drawn
+              "art", "code")  # counts code makes (agree, chapter) are not claims; code is the code-only anchor marker
 # without its words (vignettes.py), so its coordinates are nothing anyone reads
 # N12: words that label an outlet by its side; a video never sorts outlets (stems: Georgian adds case endings)
 SIDES = ("პროსამთავრობო", "სამთავრობო მედი", "ოპოზიციურ", "პროსახელისუფლებო", "სახელისუფლებო მედი", "პრორუსულ",

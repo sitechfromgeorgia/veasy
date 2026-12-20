@@ -4,14 +4,13 @@
 // inside the components; the accent is only the dot. Text that reaches below y=1100 stays left of the rail (low()).
 import React from "react";
 import { Easing, interpolate, useCurrentFrame } from "remotion";
-import { CANVAS, FONT, INK, LINE_STRONG, MUTED, PANEL, RAIL_X, RED, SIDE, W } from "../brand";
+import { CANVAS, FONT, HAS_RAIL, INK, LINE_STRONG, MUTED, PANEL, RAIL_X, RED, SIDE, W } from "../brand";
 import { Mark, marked } from "../marker";
 import type { Scene } from "../types";
 import { beat, Chip, CountUp, Dot, fitSize, Frame, group, In, measure, stepped, useTheme } from "../ui";
 import { num } from "./more";
 
-const INNER = W - 2 * SIDE; // 952
-const low = (inner: number) => Math.min(inner, RAIL_X - (W - inner) / 2);
+const low = (inner: number) => (HAS_RAIL && RAIL_X !== null ? Math.min(inner, RAIL_X - (W - inner) / 2) : inner);
 const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 const easeOut = Easing.out(Easing.cubic);
 const decimalsOf = (v: number) => (String(v).split(".")[1] ?? "").length;
@@ -121,11 +120,11 @@ export const flapSize = (text: string, width: number, max: number) => {
 
 /** A percent the articles state, as a 10x10 grid: the cells fill in reading order while the number counts up; the
  *  last cell fills only as far as the percent goes, and the dot lands in it. */
-export const Share: React.FC<P> = ({ s, inner = INNER }) => {
+export const Share: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const frame = useCurrentFrame();
   const value = Math.max(0, Math.min(100, s.value ?? 0));
   const width = low(inner);
-  const tight = inner < INNER - 40;
+  const tight = inner < W - 2 * SIDE - 40;
   const G = tight ? 400 : 480;
   const gap = Math.round(G * 0.022);
   const cell = (G - 9 * gap) / 10;
@@ -178,7 +177,7 @@ type Event = { when: string; label: string };
 
 /** 2-4 dated events on a vertical rail. The dot travels from one event to the next; an event lights up (ink) when
  *  the dot reaches it, the rail behind the dot is ink, ahead of it a quiet line. */
-export const Rail: React.FC<P> = ({ s, inner = INNER }) => {
+export const Rail: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const frame = useCurrentFrame();
   const ground = useGround();
   const items = (s.items ?? []).slice(0, 4).filter((it): it is Event =>
@@ -186,7 +185,7 @@ export const Rail: React.FC<P> = ({ s, inner = INNER }) => {
   const n = items.length;
   if (n < 2) return null;
   const width = low(inner);
-  const tight = inner < INNER - 40;
+  const tight = inner < W - 2 * SIDE - 40;
   const room = tight ? 620 : 760;
   const rowH = Math.min(room / n, tight ? 210 : 250); // two events sit close, four fill the rail
   const H_ = Math.round(rowH * n);
@@ -238,13 +237,13 @@ type Pair2 = { label: string; value: number };
 
 /** Two values of one unit as squares whose areas are the values (sides as square roots), side by side on one base
  *  line; the larger is ink with the dot, the smaller muted. The values count up as the squares grow. */
-export const Compare: React.FC<P> = ({ s, inner = INNER }) => {
+export const Compare: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const frame = useCurrentFrame();
   const items = (s.items ?? []).slice(0, 2).filter((it): it is Pair2 =>
     typeof it !== "string" && typeof it.value === "number" && it.value > 0);
   if (items.length < 2) return null;
   const width = low(inner);
-  const tight = inner < INNER - 40;
+  const tight = inner < W - 2 * SIDE - 40;
   const gap = 48;
   const colW = (width - gap) / 2;
   const S = Math.min(colW, tight ? 360 : 414);
@@ -293,13 +292,13 @@ const initials = (n: string) => n.split(/[\s-]+/).filter(Boolean).slice(0, 2).ma
 
 /** Who meets whom: the first person or body, an edge that draws itself down a spine with the verb on it, then whom
  *  it met (1-2), each a circle with initials (no photos) and the name and role beside it. */
-export const Link: React.FC<P> = ({ s, inner = INNER }) => {
+export const Link: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const frame = useCurrentFrame();
   const ground = useGround();
   const nodes = (s.items ?? []).slice(0, 3).filter((it): it is Node => typeof it !== "string" && typeof it.name === "string");
   if (nodes.length < 2) return null;
   const width = low(inner);
-  const tight = inner < INNER - 40;
+  const tight = inner < W - 2 * SIDE - 40;
   const D = tight ? 136 : 160;
   const E = tight ? 170 : 200; // the edge with the verb
   const E2 = tight ? 48 : 56; // the spine on to a third

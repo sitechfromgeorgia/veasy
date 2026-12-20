@@ -1,0 +1,15 @@
+{
+  "name": "veasy-anchor-studio3d",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Offline Three.js renderer for the studio-v1 vertical anchor pack (not used by the production server)",
+  "scripts": {
+    "fetch-assets": "node fetch-assets.mjs",
+    "bake": "node render.mjs"
+  },
+  "dependencies": {
+    "puppeteer-core": "24.43.1",
+    "three": "0.187.0"
+  }
+}

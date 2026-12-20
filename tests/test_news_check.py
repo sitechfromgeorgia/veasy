@@ -164,6 +164,14 @@ class Imagery(unittest.TestCase):  # N13
         p = news_check.imagery(pictured("2 ნოემბერს გაზი შეწყდება. მიწოდება შეუწყდება.", "ai"))
         self.assertTrue(any("AI imagery is off" in x for x in p), p)
 
+    def test_the_code_only_anchor_scene_is_allowed_and_its_code_is_not_screen_text(self):
+        self.assertIn("anchor", news_check.SCENE_TYPES)
+        self.assertIn("code", news_check.NOT_SCREEN)
+        s = story("2 ნოემბერს გაზი შეწყდება.", [{"type": "hook", "at": "2", "lines": ["x"]},
+                                                  {"type": "anchor", "at": "დეტალები", "code": "anchor"}])
+        self.assertNotIn("anchor", news_check.screen_text(s))
+        self.assertFalse(any(x.startswith("N1:") for x in news_check.problems(s, SRC)))
+
 
 if __name__ == "__main__":
     unittest.main()

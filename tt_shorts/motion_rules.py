@@ -413,20 +413,21 @@ def load(row):
 # ---------------------------------------------------------------- TEXTS(t) contract for composed & canvas films
 
 
-def check_texts_track(samples, safe_zone=True):
+def check_texts_track(samples, safe_zone=True, profile=None):
     """Check a series of window.TEXTS(t) samples from a composed or canvas film.
 
     samples is a dict of {t_float: [ {id, text, x0, y0, x1, y1}, ... ]} or an iterable of (t, [items...])
-    where t is timestamp in seconds (float).
+    where t is timestamp in seconds (float). profile: a layout profile dict (default vertical: scene band
+    248..1380, rail x>940 below y>1100, frame 1080x1920; horizontal has its own bands, 1920x1080 and no rail).
 
     Verifies two core invariants:
     1. Reading time: each continuously visible text element must remain on screen
        for at least READ_BASE + READ_PER_WORD * words(text) (0.5 s + 0.3 s/word).
     2. Safe zone geometry (when safe_zone=True):
-       - Scene text must not intrude above y = 248 (header zone), unless id or role is 'header' or 'chrome'
-       - Scene text must end above y = 1380 (captions zone), unless id or role is 'captions'
-       - Scene text must respect the social rail (x1 <= 940 when y1 > 1100)
-       - Content must stay within canvas bounds [0, 0, 1080, 1920]
+       - Scene text must not intrude above the header line (SCENE_TOP), unless id or role is 'header'/'chrome'
+       - Scene text must end above the captions zone (SCENE_BOTTOM), unless id or role is 'captions'
+       - Scene text respects the profile's social rail when it has one (RAIL_X/RAIL_Y; none horizontally)
+       - Content stays within the profile's canvas bounds [0, 0, W, H]
 
     Returns {"findings": found, "holds": holds, "warnings": warnings, "spans": spans}.
     """
@@ -434,6 +435,14 @@ def check_texts_track(samples, safe_zone=True):
         ordered_samples = sorted(samples.items(), key=lambda kv: kv[0])
     else:
         ordered_samples = sorted(samples, key=lambda kv: kv[0])
+    if isinstance(profile, str):
+        from tt_shorts import profile as profile_mod
+        profile = profile_mod.get(profile)
+    prof = profile or probe.C
+    top, bottom = prof.get("SCENE_TOP", 248), prof.get("SCENE_BOTTOM", 1380)
+    W, H = prof.get("W", 1080), prof.get("H", 1920)
+    rail_x, rail_y = prof.get("RAIL_X"), prof.get("RAIL_Y", 1100)
+    has_rail = bool(prof.get("HAS_RAIL", True)) and rail_x is not None
 
     spans = []
     active = {}
@@ -449,8 +458,8 @@ def check_texts_track(samples, safe_zone=True):
 
             x0 = it.get("x0", 0)
             y0 = it.get("y0", 0)
-            x1 = it.get("x1", 1080)
-            y1 = it.get("y1", 1920)
+            x1 = it.get("x1", W)
+            y1 = it.get("y1", H)
 
             if key not in active:
                 active[key] = {
@@ -473,25 +482,25 @@ def check_texts_track(samples, safe_zone=True):
                 is_header = "header" in role or "chrome" in role or tid == "header"
                 is_captions = "caption" in role or tid == "captions"
 
-                if not is_header and y0 < 248 - 1e-3:
+                if not is_header and y0 < top - 1e-3:
                     found.append(_finding(
                         "safe_zone",
-                        f"text {_quote(text)} (id: {tid}) enters header zone at y={y0:.1f} (min 248) at t={t:.2f}s",
+                        f"text {_quote(text)} (id: {tid}) enters header zone at y={y0:.1f} (min {top:g}) at t={t:.2f}s",
                         hold=True,
                     ))
-                if not is_captions and y1 > 1380 + 1e-3:
+                if not is_captions and y1 > bottom + 1e-3:
                     found.append(_finding(
                         "safe_zone",
-                        f"text {_quote(text)} (id: {tid}) enters captions zone at y={y1:.1f} (max 1380) at t={t:.2f}s",
+                        f"text {_quote(text)} (id: {tid}) enters captions zone at y={y1:.1f} (max {bottom:g}) at t={t:.2f}s",
                         hold=True,
                     ))
-                if y1 > 1100 + 1e-3 and x1 > 940 + 1e-3:
+                if has_rail and y1 > rail_y + 1e-3 and x1 > rail_x + 1e-3:
                     found.append(_finding(
                         "safe_zone",
-                        f"text {_quote(text)} (id: {tid}) enters social rail at x={x1:.1f} (max 940 below y=1100) at t={t:.2f}s",
+                        f"text {_quote(text)} (id: {tid}) enters social rail at x={x1:.1f} (max {rail_x:g} below y={rail_y:g}) at t={t:.2f}s",
                         hold=True,
                     ))
-                if x0 < 0 or x1 > 1080 or y0 < 0 or y1 > 1920:
+                if x0 < 0 or x1 > W or y0 < 0 or y1 > H:
                     found.append(_finding(
                         "safe_zone",
                         f"text {_quote(text)} (id: {tid}) exceeds canvas bounds at t={t:.2f}s",

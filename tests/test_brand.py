@@ -190,6 +190,13 @@ class Packs(unittest.TestCase):
             "tintedtext": {**good, "design": {**good["design"], "keyword": "tint"}},
             # engine: the pack's film engine when nothing else sets one (compose.engine_for)
             "badengine": {**good, "engine": "flash"},
+            # anchor: the studio presenter's config (anchor.py): anchors map to known voices, unique shots, valid phrases
+            "badanchorkey": {**good, "anchor": {**good["anchor"], "extra": 1}},
+            "badanchorvoice": {**good, "anchor": {**good["anchor"], "anchors": {"a": {"voice": "nobody"}}}},
+            "badanchorshots": {**good, "anchor": {**good["anchor"], "shots": ["a", "a"]}},
+            "badanchorphrase": {**good, "anchor": {**good["anchor"], "intro": ["ამბავი 2 ნოემბერს"]}},
+            "badanchorillustrative": {**good, "anchor": {**good["anchor"], "illustrative": "yes"}},
+            "badanchorlabel": {**good, "anchor": {**good["anchor"], "label": ""}},
         }
         with tempfile.TemporaryDirectory() as d:
             d = pathlib.Path(d)
@@ -203,6 +210,16 @@ class Packs(unittest.TestCase):
                     brand.load.cache_clear()
                     with self.assertRaises(brand.BrandError, msg=name):
                         brand.load(name)
+
+    def test_tbilisi_today_has_its_anchor_config(self):
+        b, anchor = brand.load("tbilisi-today"), brand.load("tbilisi-today").get("anchor")
+        self.assertIsInstance(anchor, dict)
+        self.assertEqual((anchor["label"], anchor["illustrative"]), ("სტუდიოს წამყვანი", True))
+        self.assertEqual(anchor["anchors"], {"a": {"voice": "anchor"}, "b": {"voice": "clear"}})
+        self.assertEqual(anchor["shots"], ["a_monitor_push", "a_desk_pan", "b_monitor_pan", "b_desk_static"])
+        self.assertEqual(anchor["outro"], ["გმადლობთ ყურადღებისთვის. დეტალები ვებგვერდზეა."])
+        self.assertIn("anchor", brand.summary(b))
+        self.assertNotIn("anchor", brand.load("sitech"))
 
     def test_a_new_client_is_a_folder(self):
         with tempfile.TemporaryDirectory() as d:

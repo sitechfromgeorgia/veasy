@@ -1,0 +1,9 @@
+{
+ "label": "ამბავი: სტუდიოს წამყვანი",
+ "about": "News with a cached Bob studio anchor: a greeting over the hook and a sign-off before the end card; the brand's anchor phrases and curated shot supply the presenter and voice.",
+ "anchor": "bob-studio",
+ "outro": "card",
+ "engine": "remotion",
+ "min_seconds": 18,
+ "max_seconds": 330
+}

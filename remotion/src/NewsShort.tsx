@@ -1,20 +1,22 @@
 import React, { useMemo } from "react";
 import { AbsoluteFill, Html5Audio, interpolate, Sequence, spring, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import {
-  alpha, applyBrand, CANVAS, CAPTION_BOTTOM, fill, FONT, GRID, H, INK, LINE, MUTED, PANEL, RADIUS, RAIL_X, SCENE_BOTTOM, SCENE_TOP,
-  SIDE, TICKER, W,
+  alpha, applyBrand, CANVAS, CAPTION_BOTTOM, fill, FONT, GRID, H, HAS_RAIL, INK, LINE, LINE_STRONG, MUTED, PANEL, RADIUS, RAIL_X,
+  SCENE_BOTTOM, SCENE_TOP, SIDE, TICKER, W,
 } from "./brand";
+import { applyProfile } from "./profile";
 import { Captions } from "./Captions";
 import { useFontsLoaded } from "./fonts";
 import { LoopBack, loopSpeed, musicLevel, OutroChip, SwipeSlot } from "./outro";
 import { FrozenParallax, OneTakeBand, Parallax, Thread } from "./onetake";
 import { motifCell, motifMark } from "./motif";
+import { AnchorBackdrop } from "./Anchor";
 import { SCENES } from "./scenes";
 import type { Scene, ShortProps, Transition } from "./types";
 import { Probe } from "./Probe";
 import { sweepOf, ThreadLayer } from "./thread";
 import { VignetteLayer } from "./vignette";
-import { Chip, Dot, flowOf, Logo, measure, Theme, useStyle, useTheme } from "./ui";
+import { captionTopOf, Chip, Dot, flowOf, Logo, measure, Theme, useStyle, useTheme } from "./ui";
 import { directionalBlur } from "./motion_blur";
 
 const EXIT = 7; // frames a scene takes to leave
@@ -49,28 +51,34 @@ const Header: React.FC = () => {
   const { props } = useTheme();
   const frame = useCurrentFrame();
   const { durationInFrames } = useVideoConfig();
+  const wide = W > H;
+  const ruleY = SCENE_TOP - 44; // 204 vertical, 116 horizontal: just under the header block
+  const top = wide ? 48 : 80;
+  const logoSize = wide ? 64 : 88;
+  const dateSize = wide ? 32 : 40;
+  const metaSize = wide ? 26 : 30;
   const x = (W - 2 * SIDE) * (frame / Math.max(1, durationInFrames - 1));
-  const logoW = props.brand.logo === "svg" ? 360 : 88 + 24 + measure(props.brand.wordmark.text, 700) * 0.44;
+  const logoW = props.brand.logo === "svg" ? (wide ? 260 : 360) : logoSize + 24 + measure(props.brand.wordmark.text, 700) * (logoSize / 200);
   const maxMetaW = Math.max(240, W - 2 * SIDE - logoW - 24);
   const fullMeta = `${props.date.weekday} · ${props.date.time} · ${props.category}`;
   const compactMeta = `${props.date.time} · ${props.category}`;
-  const metaLine = measure(fullMeta, 400) * 0.30 <= maxMetaW ? fullMeta : compactMeta;
+  const metaLine = measure(fullMeta, 400) * (metaSize / 100) <= maxMetaW ? fullMeta : compactMeta;
   return (
     <>
-      <div style={{ position: "absolute", left: SIDE, right: SIDE, top: 80, display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 24 }}>
-        <div data-probe="header" style={{ height: 88, display: "flex", alignItems: "center", flexShrink: 0 }}>
-          <Logo place="header" size={88} />
+      <div style={{ position: "absolute", left: SIDE, right: SIDE, top, display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 24 }}>
+        <div data-probe="header" style={{ height: logoSize, display: "flex", alignItems: "center", flexShrink: 0 }}>
+          <Logo place="header" size={logoSize} />
         </div>
         <div data-probe="header" style={{ flex: "1 1 auto", minWidth: 0, maxWidth: maxMetaW, textAlign: "right", fontFamily: FONT }}>
-          <div style={{ fontWeight: 700, fontSize: 40, lineHeight: 1.2, color: INK, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{props.date.date}</div>
-          <div style={{ fontWeight: 400, fontSize: 30, lineHeight: 1.4, color: MUTED, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{metaLine}</div>
+          <div style={{ fontWeight: 700, fontSize: dateSize, lineHeight: 1.2, color: INK, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{props.date.date}</div>
+          <div style={{ fontWeight: 400, fontSize: metaSize, lineHeight: 1.4, color: MUTED, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{metaLine}</div>
         </div>
       </div>
       {props.chapters && props.chapters.length > 1 ? <ChapterBar chapters={props.chapters} /> : (
         <>
-          <div style={{ position: "absolute", left: SIDE, right: SIDE, top: 204, height: 4, background: LINE }} />
-          <div style={{ position: "absolute", left: SIDE, top: 204, height: 4, width: x, background: INK }} />
-          <div style={{ position: "absolute", left: SIDE + x - 10, top: 196 }}><Dot size={20} /></div>
+          <div style={{ position: "absolute", left: SIDE, right: SIDE, top: ruleY, height: 4, background: LINE }} />
+          <div style={{ position: "absolute", left: SIDE, top: ruleY, height: 4, width: x, background: INK }} />
+          <div style={{ position: "absolute", left: SIDE + x - 10, top: ruleY - 8 }}><Dot size={20} /></div>
         </>
       )}
     </>
@@ -84,8 +92,10 @@ const two = (n: number) => String(n).padStart(2, "0");
 const ChapterBar: React.FC<{ chapters: { from: number; to: number }[] }> = ({ chapters }) => {
   const frame = useCurrentFrame();
   const { durationInFrames } = useVideoConfig();
+  const wide = W > H;
+  const ruleY = SCENE_TOP - 44;
   const k = chapters.reduce((a, c, i) => (frame >= c.from ? i : a), 0);
-  const gap = 12, label = 132;
+  const gap = 12, label = wide ? 112 : 132;
   const left = SIDE + label, width = W - SIDE - left - gap * (chapters.length - 1);
   const total = Math.max(1, chapters[chapters.length - 1].to - chapters[0].from);
   let x = left, head = left;
@@ -102,18 +112,18 @@ const ChapterBar: React.FC<{ chapters: { from: number; to: number }[] }> = ({ ch
   const lift = interpolate(frame - chapters[k].from, [0, 8], [1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
   return (
     <>
-      <div data-probe="header" style={{ position: "absolute", left: SIDE, top: 188, height: 36, display: "flex", alignItems: "center",
-        fontFamily: FONT, fontWeight: 700, fontSize: 30, lineHeight: 1, whiteSpace: "nowrap" }}>
+      <div data-probe="header" style={{ position: "absolute", left: SIDE, top: ruleY - 16, height: wide ? 28 : 36, display: "flex", alignItems: "center",
+        fontFamily: FONT, fontWeight: 700, fontSize: wide ? 24 : 30, lineHeight: 1, whiteSpace: "nowrap" }}>
         <span style={{ color: INK, display: "inline-block", transform: `translateY(${lift * 8}px)`, opacity: 1 - lift * 0.6 }}>{two(k + 1)}</span>
         <span style={{ color: MUTED }}>{` / ${two(chapters.length)}`}</span>
       </div>
       {segs.map((sg, i) => (
         <React.Fragment key={i}>
-          <div style={{ position: "absolute", left: sg.x, top: 204, height: 4, width: sg.w, background: LINE, borderRadius: 2 }} />
-          <div style={{ position: "absolute", left: sg.x, top: 204, height: 4, width: sg.w * sg.done, background: INK, borderRadius: 2 }} />
+          <div style={{ position: "absolute", left: sg.x, top: ruleY, height: 4, width: sg.w, background: LINE, borderRadius: 2 }} />
+          <div style={{ position: "absolute", left: sg.x, top: ruleY, height: 4, width: sg.w * sg.done, background: INK, borderRadius: 2 }} />
         </React.Fragment>
       ))}
-      <div style={{ position: "absolute", left: head - 10, top: 196 }}><Dot size={20} /></div>
+      <div style={{ position: "absolute", left: head - 10, top: ruleY - 8 }}><Dot size={20} /></div>
     </>
   );
 };
@@ -327,7 +337,8 @@ const sceneMotion = (tr: Transition, frame: number, s: Scene, first: boolean, la
   if (tr === "push") { dx = along(W) * mx; dy = along(SCENE_BOTTOM - SCENE_TOP) * my; opacity = 1; }
   if (tr === "dot" && enter < 1) {
     const x = SIDE + (W - 2 * SIDE) * ((s.from + frame) / Math.max(1, total - 1)) - left; // the progress dot
-    style.clipPath = `circle(${enter * 1600}px at ${x}px ${206 - SCENE_TOP}px)`;
+    // the progress dot sits 2 px into the header rule (SCENE_TOP - 44), i.e. -42 px from the scene host's top
+    style.clipPath = `circle(${enter * 1600}px at ${x}px -42px)`;
   }
   if (tr === "maskwipe" && enter < 1) {
     // a soft edge (a 10% band) sweeps the new scene in along the current; the last 10% is clean canvas
@@ -373,7 +384,15 @@ const SceneBody: React.FC<{ i: number }> = ({ i }) => {
   const first = i === 0, last = i === props.scenes.length - 1;
   const tr = props.transition ?? "line";
   const isCards = v === "cards" && s.type !== "end";
+  const anchorHook = !!s.anchor && s.type === "hook";
   const left = isCards ? SIDE - 16 : SIDE;
+  // horizontal cards end above the caption box too (page captions reach into the last 54 px of the scene band)
+  const cardBottom = W > H ? Math.min(SCENE_BOTTOM, Math.floor(captionTopOf(props.captions) - 12)) : SCENE_BOTTOM;
+  const cardInnerH = cardBottom - SCENE_TOP - 4 - CARD_PAD - 120;
+  const flatRoom = (SCENE_BOTTOM - SCENE_TOP) * 0.6 - 36;
+  const panelRoom = isCards ? Math.max(120, Math.round(cardInnerH * 0.6 - 36)) : flatRoom;
+  // flat horizontal anchor panels stop above the caption box, like the cards
+  const anchorBottom = W > H && !isCards ? Math.max(0, Math.ceil(SCENE_BOTTOM - captionTopOf(props.captions) + 8)) : 0;
   const mv = (f: number) => sceneMotion(tr, f, s, first, last, durationInFrames, left, props, fps, isCards);
   const m = mv(frame);
   const plain = MOVES.indexOf(tr) >= 0 && s.duration < enterFrames(props);
@@ -405,15 +424,23 @@ const SceneBody: React.FC<{ i: number }> = ({ i }) => {
       easing: (t) => 1 - Math.pow(1 - t, 3) }) : 1; // the first card is there at frame 0 (outro.tsx: the opening)
     const shown = Math.min(enter, m.opacity);
     const card = (
-      <div data-probe="card" style={{ position: "absolute", left, right: SIDE - 16, top: SCENE_TOP, bottom: H - SCENE_BOTTOM, background: PANEL,
+      <div data-probe="card" style={{ position: "absolute", left, right: SIDE - 16, top: SCENE_TOP, bottom: H - cardBottom, background: PANEL,
         border: `2px solid ${LINE}`, borderRadius: RADIUS, opacity: shown, filter, ...m.style,
         transform: `translate(${m.dx}px, ${(1 - enter) * 120 + m.dy * (40 / 48)}px) scale(${(own ? 0.96 + 0.04 * Math.min(enter, m.out) : 1) * m.scale})` }}>
         <div data-probe="scene" style={{ position: "absolute", left: CARD_PAD, right: CARD_PAD, top: CARD_PAD, bottom: 120 }}>
-          {Comp ? <Comp s={s} inner={W - 2 * (SIDE - 16) - 2 * CARD_PAD} /> : null}
+          {s.anchor && <AnchorBackdrop s={s} />}
+          {Comp ? (anchorHook ? (
+            <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: "60%", background: PANEL,
+              border: `2px solid ${LINE_STRONG}`, borderRadius: RADIUS, padding: "22px 26px", boxSizing: "border-box" }}>
+              <div style={{ position: "absolute", left: 26, right: 26, top: 18, bottom: 14 }}>
+                <Comp s={s} inner={Math.min(W - 2 * (SIDE - 16) - 2 * CARD_PAD, 760)} room={panelRoom} />
+              </div>
+            </div>
+          ) : <Comp s={s} inner={W - 2 * (SIDE - 16) - 2 * CARD_PAD} />) : null}
         </div>
         {/* the page count ends left of the like/share rail (the layout probe found it under the buttons) */}
-        <div style={{ position: "absolute", left: CARD_PAD, right: CARD_PAD, bottom: 40, borderTop: `2px solid ${LINE}`, paddingTop: 20,
-          paddingRight: Math.max(0, W - left - CARD_PAD - RAIL_X),
+        <div style={{ position: "absolute", left: CARD_PAD, right: CARD_PAD, bottom: W > H ? 48 : 40, borderTop: `2px solid ${LINE}`, paddingTop: W > H ? 14 : 20,
+          paddingRight: HAS_RAIL && RAIL_X !== null ? Math.max(0, W - left - CARD_PAD - RAIL_X) : 0,
           display: "flex", justifyContent: "space-between", fontFamily: FONT, fontSize: 30, color: MUTED }}>
           <span>{fill(props.brand.strings.card_meta, { n: props.sources.length, time: props.date.time })}</span>
           <span>{i + 1} / {props.scenes.filter((x) => x.type !== "end").length}</span>
@@ -433,6 +460,7 @@ const SceneBody: React.FC<{ i: number }> = ({ i }) => {
             width: hw, height: hh, overflow: "hidden",
             transform: `translate(${(qx ? 1 : -1) * 72 * k}px, ${(qy ? 1 : -1) * 72 * k}px)` }}>
             <div style={{ position: "absolute", left: -qx * hw, top: -qy * hh, width, height }}>
+              {s.anchor && <AnchorBackdrop s={s} />}
               {Comp ? <Comp s={s} /> : null}
             </div>
           </div>
@@ -443,7 +471,15 @@ const SceneBody: React.FC<{ i: number }> = ({ i }) => {
   const body = (
     <div data-probe="scene" style={{ position: "absolute", left: SIDE, right: SIDE, top: SCENE_TOP, height: SCENE_BOTTOM - SCENE_TOP, opacity: m.opacity,
       transform: `translate(${m.dx}px, ${m.dy}px) scale(${m.scale})`, transformOrigin: "center center", filter, ...m.style }}>
-      {Comp ? <Comp s={s} /> : null}
+      {s.anchor && <AnchorBackdrop s={s} />}
+      {Comp ? (anchorHook ? (
+        <div style={{ position: "absolute", left: 0, right: 0, bottom: anchorBottom, height: "60%", background: PANEL,
+          border: `2px solid ${LINE_STRONG}`, borderRadius: RADIUS, padding: "22px 26px", boxSizing: "border-box" }}>
+          <div style={{ position: "absolute", left: 26, right: 26, top: 18, bottom: 14 }}>
+            <Comp s={s} inner={Math.min(W - 2 * SIDE, 760)} room={panelRoom} />
+          </div>
+        </div>
+      ) : <Comp s={s} />) : null}
     </div>
   );
   return blur !== null ? <>{svgDef}{body}</> : body;
@@ -456,6 +492,7 @@ const Ticker: React.FC = () => {
   const { durationInFrames } = useVideoConfig();
   const rows = [[props.category, props.date.date, ...props.sources, props.brand.label].join("  ·  ")];
   const base = v === "kinetic" ? 4 : 2.2;
+  if (W > H) return null; // horizontal (16:9) has no platform-UI band; the footer carries the chrome
   return (
     <div data-probe="ticker" style={{ position: "absolute", left: 0, right: 0, top: CAPTION_BOTTOM + 28, height: 180, overflow: "hidden" }}>
       {props.previewNote && (
@@ -481,7 +518,7 @@ const Footer: React.FC = () => {
   const right = (measure(props.brand.footer.text, 400) + measure(props.brand.footer.strong ?? "", 700)) * 0.28 + 32;
   const urlSize = Math.max(22, Math.min(36, Math.floor((100 * (W - 2 * SIDE - right)) / Math.max(1, measure(props.url, 700)))));
   return (
-    <div data-probe="footer" style={{ position: "absolute", left: SIDE, right: SIDE, top: 1768, borderTop: `2px solid ${LINE}`, paddingTop: 16, fontFamily: FONT }}>
+    <div data-probe="footer" style={{ position: "absolute", left: SIDE, right: SIDE, top: H - 152, borderTop: `2px solid ${LINE}`, paddingTop: 16, fontFamily: FONT }}>
       <div style={{ fontWeight: 400, fontSize: 28, lineHeight: 1.4, color: MUTED, whiteSpace: "nowrap", overflow: "hidden" }}>{props.sourcesLine}</div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
         <span style={{ fontWeight: 700, fontSize: urlSize, lineHeight: 1.4, color: INK, whiteSpace: "nowrap" }}>{props.url}</span>
@@ -496,6 +533,7 @@ const Footer: React.FC = () => {
 };
 
 export const NewsShort: React.FC<ShortProps> = (props) => {
+  applyProfile(props.profile); // before anything below reads layout (vertical when absent)
   applyBrand(props.brand); // before anything below reads a color
   const theme = useMemo(() => ({ v: props.variant, props }), [props]);
   const { durationInFrames, fps } = useVideoConfig();

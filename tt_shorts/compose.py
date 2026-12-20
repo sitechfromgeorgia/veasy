@@ -1939,7 +1939,8 @@ def render(story_path, fmt, brand=None, project=None, engine="gemini", out_path=
         return {**base, "problems": hard or c["problems"], "rendered": False}
     t, p, work = built["timing"], built["props"], built["work"]
     target = pathlib.Path(out_path) if out_path else store.render_path(b["name"], story["id"], fmt["name"],
-                                                                       "composed", fmt["captions"])
+                                                                       "composed", fmt["captions"],
+                                                                       aspect=fmt.get("aspect", "vertical"))
     target.parent.mkdir(parents=True, exist_ok=True)
     raw = (pathlib.Path(work) / "composed.mp4").resolve()
     t0 = time.time()
@@ -2065,7 +2066,8 @@ def look(story_path, brand=None, project=None, engine="silent", video=None, tone
         res["timeline"] = str(where / "timeline.json")
         res["motion"] = motion_of(timeline)
     if video is None and fmt:
-        video = store.render_path(b["name"], story["id"], fmt["name"], "composed", fmt["captions"])
+        video = store.render_path(b["name"], story["id"], fmt["name"], "composed", fmt["captions"],
+                                  aspect=fmt.get("aspect", "vertical"))
     res["audio"] = None
     if video and pathlib.Path(video).exists():
         sound, why = _report_of(hyperframes(["audio", str(pathlib.Path(video).resolve()), "--json", "--quality",

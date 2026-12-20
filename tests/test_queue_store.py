@@ -252,6 +252,55 @@ class ReviewTier(Home):
         self.assertEqual(p.relative_to(store.home()).as_posix(), "cache/compose/sitech-bipi-draws")
         self.assertIn("compose", store.KEEP_DAYS)
 
+    def held_anchor(self, brand="tbilisi-today"):
+        from tt_shorts import queue
+        job, _ = queue.add(brand=brand, source="tbilisi-today", ref=f"anchor-{time.time_ns()}", fmt="news-anchor")
+        queue._set(job["id"], state="held", error_class="review",
+                   result={"film_engine": "remotion", "review_kind": "anchor",
+                           "anchor": {"enabled": True, "shot": "a_monitor_push"}})
+        return job["id"]
+
+    def test_anchor_approvals_count_separately_and_policy_defaults_always(self):
+        from tt_shorts import formats, queue
+        story = json.loads((ROOT / "tests" / "fixtures" / "anchor-news.json").read_text(encoding="utf-8"))
+        fmt = formats.get("news-anchor")
+        self.assertIn("review always", queue.review_hold("tbilisi-today", story, fmt, kind="anchor"))
+        self.assertIsNone(queue.review_hold("tbilisi-today", story, {**fmt, "review": "until:0"}, kind="anchor"))
+        a, b = self.held_anchor(), self.held_anchor()
+        self.assertEqual(queue.approve(a)["state"], "done")
+        self.assertEqual(queue.approved_in_a_row("tbilisi-today", "anchor"), 1)
+        self.assertEqual(queue.approved_in_a_row("tbilisi-today", "hyperframes"), 0)
+        queue.reject(b)
+        self.assertEqual(queue.approved_in_a_row("tbilisi-today", "anchor"), 0)
+        until2 = {**fmt, "review": "until:2"}
+        self.assertIn("has 0", queue.review_hold("tbilisi-today", story, until2, kind="anchor"))
+        queue.approve(self.held_anchor())
+        queue.approve(self.held_anchor())
+        self.assertIsNone(queue.review_hold("tbilisi-today", story, until2, kind="anchor"))
+
+    def test_an_anchor_job_that_passes_qa_is_held_for_review(self):
+        from tt_shorts import engine as eng, queue
+        job, _ = queue.add(story=str(ROOT / "tests" / "fixtures" / "anchor-news.json"), fmt="news-anchor")
+        fake = {"file": "x.mp4", "problems": [], "film_engine": "remotion",
+                "anchor": {"enabled": True, "shot": "a_monitor_push", "anchor": "a"}}
+        with mock.patch.object(eng, "render_any", return_value=fake), \
+                mock.patch.object(eng, "qa_file", return_value={"problems": []}):
+            j = queue.process(queue._claim(), engine="gemini")
+        self.assertEqual((j["state"], j["error_class"]), ("held", "review"))
+        self.assertEqual(j["result"]["review_kind"], "anchor")
+
+    def test_a_news_anchor_fallback_is_a_plain_news_job_with_a_warning(self):
+        from tt_shorts import anchor, engine as eng, queue
+        job, _ = queue.add(story=str(ROOT / "tests" / "fixtures" / "anchor-news.json"), fmt="news-anchor")
+        fake = {"file": "x.mp4", "problems": [], "film_engine": "remotion",
+                "anchor": {"enabled": False, "warning": "pack absent"}}
+        with tempfile.TemporaryDirectory() as empty, mock.patch.object(anchor, "ANCHOR_DIR", pathlib.Path(empty)), \
+                mock.patch.object(eng, "render_any", return_value=fake), \
+                mock.patch.object(eng, "qa_file", return_value={"problems": []}):
+            j = queue.process(queue._claim(), engine="gemini")
+        self.assertEqual((j["state"], j["error_class"]), ("done", None))
+        self.assertTrue(any("anchor fallback" in w or "pack absent" in w for w in (j["result"].get("warnings") or [])))
+
 
 if __name__ == "__main__":
     unittest.main()

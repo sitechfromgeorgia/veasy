@@ -2,13 +2,12 @@
 // Every motion is a pure function of frame; colors are brand tokens; the red accent is only for the dot or active marker.
 import React from "react";
 import { Easing, interpolate, useCurrentFrame } from "remotion";
-import { CANVAS, FONT, INK, LINE, LINE_STRONG, MUTED, ON_ACCENT, PANEL, RADIUS, RAIL_X, RED, SIDE, W } from "../brand";
+import { CANVAS, FONT, HAS_RAIL, INK, LINE, LINE_STRONG, MUTED, ON_ACCENT, PANEL, RADIUS, RAIL_X, RED, SIDE, W } from "../brand";
 import { marked } from "../marker";
 import type { Scene } from "../types";
 import { beat, Chip, CountUp, Dot, fitSize, Frame, In, measure, stepped, useIn, useTheme } from "../ui";
 
-const INNER = W - 2 * SIDE; // 952
-const low = (inner: number) => Math.min(inner, RAIL_X - (W - inner) / 2);
+const low = (inner: number) => (HAS_RAIL && RAIL_X !== null ? Math.min(inner, RAIL_X - (W - inner) / 2) : inner);
 const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 const easeOut = Easing.out(Easing.cubic);
 
@@ -20,7 +19,7 @@ const num = (v: number, decimals = 0) => {
 };
 
 // ---------------------------------------------------------------- 1. Ranking
-export const Ranking: React.FC<P> = ({ s, inner = INNER }) => {
+export const Ranking: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const frame = useCurrentFrame();
   const width = low(inner);
   const items = (s.items ?? []).filter((it): it is { label: string; rank?: number; value?: number } =>
@@ -77,7 +76,7 @@ export const Ranking: React.FC<P> = ({ s, inner = INNER }) => {
 };
 
 // ---------------------------------------------------------------- 2. Versus
-export const Versus: React.FC<P> = ({ s, inner = INNER }) => {
+export const Versus: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const width = low(inner);
   const items = s.items ?? [];
   const sideA = typeof items[0] === "object" ? items[0] : { title: "მხარე ა" };
@@ -148,7 +147,7 @@ export const Versus: React.FC<P> = ({ s, inner = INNER }) => {
 };
 
 // ---------------------------------------------------------------- 3. Countdown
-export const Countdown: React.FC<P> = ({ s, inner = INNER }) => {
+export const Countdown: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const frame = useCurrentFrame();
   const width = low(inner);
   const val = s.value ?? 0;
@@ -192,7 +191,7 @@ export const Countdown: React.FC<P> = ({ s, inner = INNER }) => {
 };
 
 // ---------------------------------------------------------------- 4. Calendar
-export const Calendar: React.FC<P> = ({ s, inner = INNER }) => {
+export const Calendar: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const width = low(inner);
   const cardW = Math.min(width, 580);
 
@@ -235,7 +234,7 @@ export const Calendar: React.FC<P> = ({ s, inner = INNER }) => {
 };
 
 // ---------------------------------------------------------------- 5. Glossary
-export const Glossary: React.FC<P> = ({ s, inner = INNER }) => {
+export const Glossary: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const width = low(inner);
 
   return (
@@ -273,7 +272,7 @@ export const Glossary: React.FC<P> = ({ s, inner = INNER }) => {
 };
 
 // ---------------------------------------------------------------- 6. Checklist
-export const Checklist: React.FC<P> = ({ s, inner = INNER }) => {
+export const Checklist: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const frame = useCurrentFrame();
   const width = low(inner);
   const items = (s.items ?? []).filter((it): it is { text: string; state?: "done" | "pending" } =>
@@ -314,7 +313,7 @@ export const Checklist: React.FC<P> = ({ s, inner = INNER }) => {
 };
 
 // ---------------------------------------------------------------- 7. Impact
-export const Impact: React.FC<P> = ({ s, inner = INNER }) => {
+export const Impact: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const width = low(inner);
 
   return (
@@ -353,7 +352,7 @@ export const Impact: React.FC<P> = ({ s, inner = INNER }) => {
 };
 
 // ---------------------------------------------------------------- 8. Route
-export const Route: React.FC<P> = ({ s, inner = INNER }) => {
+export const Route: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const frame = useCurrentFrame();
   const width = low(inner);
   const stops = s.stops ?? [];
@@ -414,7 +413,7 @@ export const Route: React.FC<P> = ({ s, inner = INNER }) => {
 };
 
 // ---------------------------------------------------------------- 9. Budget
-export const Budget: React.FC<P> = ({ s, inner = INNER }) => {
+export const Budget: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const frame = useCurrentFrame();
   const width = low(inner);
   const items = (s.items ?? []).filter((it): it is { label: string; value: number; share?: number } =>

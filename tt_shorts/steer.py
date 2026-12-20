@@ -420,7 +420,8 @@ def steer(target: str | pathlib.Path, scene: int | str | None = None,
           look: str | None = None, director: str | None = None,
           project: str | pathlib.Path | None = None,
           renderer: str | None = None, write_story: bool = False,
-          sources: str | pathlib.Path | None = None) -> dict:
+          sources: str | pathlib.Path | None = None,
+          aspect: str | None = None) -> dict:
     """Steer one scene (or narration) of a film, or report the exact pre-run cost when `dry=True`. A change of words
     passes the same checks as a new film: the articles (`sources`, or <story>.sources.json) are read when they exist,
     and a news story's words never change without them. The film and the story are replaced only after the new render
@@ -446,7 +447,7 @@ def steer(target: str | pathlib.Path, scene: int | str | None = None,
     meta_info = resolved["meta"] or {}
     from tt_shorts import engine as eng_mod
     fmt = formats.get(format_name or meta_info.get("format") or eng_mod.program_format(str(story_path)),
-                      look=look or meta_info.get("look"))
+                      look=look or meta_info.get("look"), aspect=aspect or meta_info.get("aspect"))
     film_engine = "hyperframes" if project else eng_mod.film_engine(str(story_path), fmt, director, renderer)
 
     locked_props = None
@@ -455,6 +456,8 @@ def steer(target: str | pathlib.Path, scene: int | str | None = None,
             locked_props = json.loads(resolved["props_path"].read_text(encoding="utf-8"))
         except Exception:
             locked_props = None
+    if locked_props and locked_props.get("aspect") in ("vertical", "horizontal") and fmt.get("aspect") != locked_props["aspect"]:
+        fmt = formats.validate(fmt["name"], {**fmt, "aspect": locked_props["aspect"]})
 
     work_before, before_props = _build_preview_props(
         before_story, fmt, engine=engine, locked_from=locked_props, director=director
@@ -573,6 +576,7 @@ def steer(target: str | pathlib.Path, scene: int | str | None = None,
                 fmt["name"],
                 after_props["variant"],
                 fmt["captions"],
+                aspect=fmt.get("aspect", "vertical"),
             ).resolve()
         )
     )
@@ -626,13 +630,15 @@ def steer(target: str | pathlib.Path, scene: int | str | None = None,
                 "name": after_props["variant"],
             }
             per, _ = probe.run_jobs([job])
-            probe_res = probe.judge(per[0], job["public"], probe_frames)
+            probe_res = probe.judge(per[0], job["public"], probe_frames, profile=after_props.get("profile"))
             shutil.rmtree(pathlib.Path(work_after) / "probe-serve", ignore_errors=True)
         except Exception as e:
             probe_res = {"problems": [f"probe error: {str(e)[:240]}"], "frames": probe_frames}
     else:
         probe_res = {"problems": []}
-    flash_probs = flash.problems(flash.measure(draft))
+    prof = after_props.get("profile")
+    flashing = flash.measure(draft, profile=prof) if prof and (prof.get("W"), prof.get("H")) != (1080, 1920) else flash.measure(draft)
+    flash_probs = flash.problems(flashing)
     post_problems = list(probe_res.get("problems") or []) + list(flash_probs or [])
     if engine != "silent":  # a preview has no voice to measure; only what this change introduced stops it
         older = set(eng_mod.qa_file(target_mp4, fmt)["problems"]) if target_mp4.exists() else set()

@@ -4,14 +4,13 @@
 // that reaches below y=1100 stays left of the rail (low()).
 import React from "react";
 import { Easing, interpolate, useCurrentFrame } from "remotion";
-import { FONT, INK, LINE_STRONG, MUTED, RAIL_X, RED, SIDE, W } from "../brand";
+import { FONT, HAS_RAIL, INK, LINE_STRONG, MUTED, RAIL_X, RED, SIDE, W } from "../brand";
 import { Mark, marked } from "../marker";
 import type { Scene } from "../types";
 import { beat, Dot, fitSize, Frame, In, measure } from "../ui";
 import { num } from "./more";
 
-const INNER = W - 2 * SIDE; // 952
-const low = (inner: number) => Math.min(inner, RAIL_X - (W - inner) / 2);
+const low = (inner: number) => (HAS_RAIL && RAIL_X !== null ? Math.min(inner, RAIL_X - (W - inner) / 2) : inner);
 const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 const easeOut = Easing.out(Easing.cubic);
 const decimalsOf = (v: number) => (String(v).split(".")[1] ?? "").length;
@@ -48,13 +47,13 @@ type Bar = { label: string; value: number };
 
 /** 2-6 values of one unit as bars growing from a zero line, one after another; the largest is ink with the dot,
  *  the rest muted. Each value counts up over its own bar and `unit` follows it; labels sit under the baseline. */
-export const Chart: React.FC<P> = ({ s, inner = INNER }) => {
+export const Chart: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const items = (s.items ?? []).filter((it): it is Bar =>
     typeof it !== "string" && typeof it.label === "string" && typeof it.value === "number").slice(0, 6);
   const frame = useCurrentFrame();
   if (!items.length) return null;
   const width = low(inner);
-  const tight = inner < INNER - 40;
+  const tight = inner < W - 2 * SIDE - 40;
   const n = items.length;
   const gap = n > 4 ? 20 : 32;
   const colW = (width - gap * (n - 1)) / n;
@@ -130,12 +129,12 @@ export const Chart: React.FC<P> = ({ s, inner = INNER }) => {
 
 /** One series over time (6-24 points the articles state) as a line that draws itself left to right; the last
  *  point is the dot, with its value above it. `delta` is the change an article states, drawn with an arrow. */
-export const Sparkline: React.FC<P> = ({ s, inner = INNER }) => {
+export const Sparkline: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const frame = useCurrentFrame();
   const values = (s.values ?? []).filter((v) => typeof v === "number" && Number.isFinite(v)).slice(0, 24);
   const width = low(inner);
   if (values.length < 2) return null;
-  const tight = inner < INNER - 40;
+  const tight = inner < W - 2 * SIDE - 40;
   const height = tight ? 330 : 410;
   const padT = 88, padB = 40, padX = 12; // above the line: the last value's room
   const lo = Math.min(...values), hi = Math.max(...values);
@@ -203,11 +202,11 @@ export const Sparkline: React.FC<P> = ({ s, inner = INNER }) => {
 
 /** A percent of a whole (0-100) as a ring: the track is a quiet line, the arc eases in from the top clockwise and
  *  ends on the dot; the value counts up in the centre with its suffix, the label sits under the ring. */
-export const Gauge: React.FC<P> = ({ s, inner = INNER }) => {
+export const Gauge: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const frame = useCurrentFrame();
   const value = Math.max(0, Math.min(100, s.value ?? 0));
   const width = low(inner);
-  const tight = inner < INNER - 40;
+  const tight = inner < W - 2 * SIDE - 40;
   const D = Math.min(width, tight ? 440 : 520);
   const stroke = tight ? 32 : 40;
   const r = (D - stroke) / 2;

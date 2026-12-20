@@ -16,7 +16,7 @@ BEFORE = json.loads((ROOT / "tests" / "fixtures" / "scenes_before.json").read_te
 OLD = list(BEFORE["scenes"])
 NEW = ("share", "rail", "compare", "link", "agree", "chapter", "ranking", "versus", "countdown", "calendar", "glossary", "checklist", "impact", "route", "budget",
        "kinetic", "odometer", "chart", "sparkline", "gauge", "map-focus", "kpi-grid", "ticker",  # local side
-       "plate", "state")  # origin/main; the merge keeps both
+       "plate", "state", "anchor")  # origin/main; the merge keeps both; anchor is code-only (schema null)
 # Kit-only types: a brush with no writer line, not on news_check.SCENE_TYPES (an owner decides; ROADMAP C6, docs/research/forms-look-result.md).
 KIT_ONLY = ("figures",)
 # The changes made on purpose: stat takes a style (count, wheel, flap); the draw line's SVG quotes are escaped, so
@@ -182,9 +182,11 @@ class AddingAType(unittest.TestCase):
 
     def test_news_keeps_its_own_allowlist(self):  # N1: a brush reaches the news only when SCENE_TYPES names it
         self.assertEqual(set(catalog.types()) - news_check.NOT_NEWS_TYPES - set(KIT_ONLY), news_check.SCENE_TYPES)
-        for t in KIT_ONLY:  # and the news writer is never offered one
+        for t in KIT_ONLY + ("anchor",):  # and the news writer is never offered a code-only type
             self.assertIsNone(catalog.load_all()[t]["schema"])
             self.assertNotIn(f'"type": "{t}"', catalog.schema())
+        self.assertIn("anchor", catalog.NO_MEDIA)
+        self.assertNotIn("anchor", catalog.NAMED_ONLY)
 
 
 if __name__ == "__main__":

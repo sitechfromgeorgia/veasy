@@ -38,7 +38,7 @@ MUSIC_FADES = {"loop": (0.03, 0.03)}  # (in, out) seconds; loop: a de-click only
 MUSIC_FADE_DEFAULT = (1.2, 2.5)
 # frame 0's hook band: the share of ink-coloured pixels it must have (light on a dark theme's canvas, dark on a
 # light theme's: brand.json themes)
-INK_BAND = (250, 1100)
+INK_BAND = (250, 1100)  # vertical hook band (unchanged); a horizontal profile uses its scene band (SCENE_TOP..BOTTOM)
 INK_LEVEL = 160  # 0-255 luma; a dark canvas and its motif are near black, ink and muted text well above (a light
 # theme's ink is below 255 - INK_LEVEL)
 INK_SHARE = 0.02
@@ -123,10 +123,29 @@ def music_fades(outro):
 # ---------------------------------------------------------------- QA: the opening frame
 
 
-def opening_ink(video, light=False):
-    """The share (0..1) of ink-coloured pixels in frame 0's hook band (y INK_BAND), or None when ffmpeg can't read it.
-    light: the video's theme is a light ground (brand.mode), so ink is the dark pixels."""
-    top, bottom = INK_BAND
+def opening_band(profile=None):
+    """Frame 0's hook band: vertical INK_BAND (250..1100) unchanged; horizontal uses its scene band."""
+    if not profile:
+        return INK_BAND
+    try:
+        from tt_shorts import profile as profile_mod
+        p = profile_mod.get(profile) if isinstance(profile, str) else profile
+        if p.get("W") == 1080 and p.get("H") == 1920:
+            return INK_BAND
+        return (int(p["SCENE_TOP"]), int(p["SCENE_BOTTOM"]))
+    except Exception:  # noqa: BLE001 - an unknown profile keeps the vertical band
+        return INK_BAND
+
+
+def ink_band(profile=None):
+    """Back-compat alias of opening_band(profile)."""
+    return opening_band(profile)
+
+
+def opening_ink(video, light=False, profile=None):
+    """The share (0..1) of ink-coloured pixels in frame 0's hook band (opening_band(profile)), or None when ffmpeg can't
+    read it. light: the video's theme is a light ground (brand.mode), so ink is the dark pixels."""
+    top, bottom = opening_band(profile)
     try:
         r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-vf",
                             f"crop=iw:{bottom - top}:0:{top},format=gray", "-frames:v", "1", "-f", "rawvideo", "-"],
@@ -141,13 +160,14 @@ def opening_ink(video, light=False):
     return (len(raw) - ground) / len(raw)
 
 
-def opening_problems(video, share=..., light=False):
+def opening_problems(video, share=..., light=False, profile=None):
     """QA messages about frame 0 (empty when the hook is readable there); `share` when opening_ink() already ran."""
     if share is ...:
-        share = opening_ink(video, light)
+        share = opening_ink(video, light, profile)
     if share is None:
         return ["frame 0: could not be read (ffmpeg)"]
     if share < INK_SHARE:
-        return [f"frame 0: the hook band (y {INK_BAND[0]}-{INK_BAND[1]}) is {share:.1%} ink, under {INK_SHARE:.0%}: "
+        top, bottom = opening_band(profile)
+        return [f"frame 0: the hook band (y {top}-{bottom}) is {share:.1%} ink, under {INK_SHARE:.0%}: "
                 "the opening is not readable at frame 0, where a swipe decides"]
     return []

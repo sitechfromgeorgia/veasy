@@ -52,8 +52,8 @@ KEYS = ("type", "order", "what", "use_when", "avoid_when", "pairs_with", "slots"
         "min_words", "em", "schema", "rules", "example")
 KINDS = ("text", "num", "enum", "list", "obj", "icon", "verb", "svg", "area")
 MARKS = ("underline", "box", "circle", "highlight", "bracket")  # @remotion/rough-notation's, as code picks them
-UNIVERSAL = ("type", "at", "em", "show", "art")  # art: vignettes.py
-NO_MEDIA = ("where", "map-focus", "end", "chapter", "plate")  # assets.py: these types never carry a picture
+UNIVERSAL = ("type", "at", "em", "show", "art", "code")  # art: vignettes.py; code: code-only anchor scene
+NO_MEDIA = ("where", "map-focus", "end", "chapter", "plate", "anchor")  # assets.py: these types never carry a picture
 NAMED_ONLY = ("state",)  # a program must name these: "all" (news) never means them, its writer never hears of them
 MIN_SECONDS_DEFAULT = 2.5
 MIN_WORDS_DEFAULT = 6

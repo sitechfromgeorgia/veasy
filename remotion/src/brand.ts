@@ -96,15 +96,12 @@ export const fill = (template: string, vars: Record<string, string | number>) =>
 
 export const RADIUS = 14;
 
-// Layout bands (px) of the 1080x1920 frame. Platforms draw their caption, channel row and buttons over the lower
-// part: story text stays above SCENE_BOTTOM, captions end at CAPTION_BOTTOM, the band below carries motion only.
-export const W = 1080;
-export const H = 1920;
-export const SIDE = 64;
-export const SCENE_TOP = 248;
-export const SCENE_BOTTOM = 1380;
-export const CAPTION_BOTTOM = 1552; // lower third, owner's request (2026-11-01); still above the platforms' caption row
-export const RAIL_X = 940;
+// Layout bands (px) live in profile.ts (applyProfile / live bindings; vertical defaults preserve existing renders).
+// Re-exported here so scene imports keep one source of truth for colors and layout.
+export {
+  aspect, FPS, W, H, SIDE, SCENE_TOP, SCENE_BOTTOM, CAPTION_BOTTOM, CAPTION_LEFT, CAPTION_RIGHT,
+  RAIL_X, RAIL_Y, HAS_RAIL,
+} from "./profile";
 
 // The mark: 512 grid, radius 112, the t and the dot (diameter 68). Never framed, recolored or distorted.
 export const T_PATH =

@@ -1,6 +1,6 @@
 import React from "react";
 import { Easing, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
-import { alpha, CANVAS, CAPTION_BOTTOM, FONT, H, INK, LINE, RADIUS, RAIL_X, RED, W, WAITING } from "./brand";
+import { alpha, CANVAS, CAPTION_BOTTOM, CAPTION_LEFT, CAPTION_RIGHT, FONT, H, INK, LINE, RADIUS, RED, WAITING } from "./brand";
 import type { CaptionLayout, CaptionWord } from "./types";
 
 // Captions draw a layout computed once in Python (tt_shorts/captions.py): the same lines and pages in every frame
@@ -10,6 +10,15 @@ import type { CaptionLayout, CaptionWord } from "./types";
 const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 const easeOut = Easing.out(Easing.cubic);
 const easeInOut = Easing.inOut(Easing.cubic);
+
+// The caption box: Python's box when it carries one, else the active profile (vertical: left 140, width 768,
+// bottom 1552; horizontal: left 96, width 1728, bottom 920).
+const captionBox = (cap: CaptionLayout) => {
+  const left = cap.left ?? CAPTION_LEFT;
+  const right = cap.right ?? CAPTION_RIGHT;
+  const width = cap.width ?? (cap.left !== undefined || cap.right !== undefined ? right - left : (cap.band || right - left));
+  return { left, width, bottom: H - (cap.bottom ?? CAPTION_BOTTOM) };
+};
 
 /** One word: dim until spoken, ink once spoken; the word being said gets the red underline (an active state).
  *  Only color and a transform change, so the line never reflows. */
@@ -35,7 +44,7 @@ const LineView: React.FC<{ words: CaptionWord[]; t: number; size: number; lineHe
 
 /** A fixed two-line block. The block and its geometry never change; a new page fades in over ~4 frames. */
 const PageCaptions: React.FC<{ cap: CaptionLayout; t: number }> = ({ cap, t }) => {
-  const { size, lineHeight, band, pad, lines, pages } = cap;
+  const { size, lineHeight, pad, lines, pages } = cap;
   let i = -1;
   for (let k = 0; k < pages.length; k++) if (pages[k].start <= t) i = k;
   if (i < 0) return null;
@@ -46,8 +55,9 @@ const PageCaptions: React.FC<{ cap: CaptionLayout; t: number }> = ({ cap, t }) =
   const out = interpolate(t, [p.end - 0.18, p.end], [1, 0], clamp);
   const boxIn = afterGap ? interpolate(t - p.start, [0, 0.2], [0, 1], clamp) : 1;
   const rowH = size * lineHeight;
+  const { left, width, bottom } = captionBox(cap);
   return (
-    <div data-probe="captions" style={{ position: "absolute", left: W - RAIL_X, width: band, bottom: H - CAPTION_BOTTOM, height: rowH * 2 + 2 * 14,
+    <div data-probe="captions" style={{ position: "absolute", left, width, bottom, height: rowH * 2 + 2 * 14,
       background: alpha(CANVAS, 0.8), border: `2px solid ${LINE}`, borderRadius: RADIUS, opacity: Math.min(boxIn, out),
       display: "flex", alignItems: "center", justifyContent: "center", padding: `0 ${pad}px` }}>
       <div style={{ opacity: enter, transform: `translateY(${(1 - enter) * 10}px)` }}>
@@ -61,7 +71,7 @@ const PageCaptions: React.FC<{ cap: CaptionLayout; t: number }> = ({ cap, t }) =
  *  eased step; overlapping steps simply add, so the motion is monotonic and smooth. The middle line is full size,
  *  its neighbours shrink and fade with their distance from it. */
 const RollCaptions: React.FC<{ cap: CaptionLayout; t: number }> = ({ cap, t }) => {
-  const { size, lineHeight, band, lines, pages } = cap;
+  const { size, lineHeight, lines, pages } = cap;
   if (!lines.length) return null;
   let pos = 0;
   for (let k = 1; k < lines.length; k++) {
@@ -73,8 +83,9 @@ const RollCaptions: React.FC<{ cap: CaptionLayout; t: number }> = ({ cap, t }) =
   const fade = Math.min(interpolate(t, [lines[0].start - 0.2, lines[0].start], [0, 1], clamp),
     interpolate(t, [last.end - 0.25, last.end], [1, 0], clamp));
   const viewH = rowH * 3;
+  const { left, width, bottom } = captionBox(cap);
   return (
-    <div data-probe="captions" data-probe-clip style={{ position: "absolute", left: W - RAIL_X, width: band, bottom: H - CAPTION_BOTTOM, height: viewH + 24,
+    <div data-probe="captions" data-probe-clip style={{ position: "absolute", left, width, bottom, height: viewH + 24,
       background: alpha(CANVAS, 0.62), borderRadius: RADIUS, overflow: "hidden", opacity: fade,
       WebkitMaskImage: "linear-gradient(to bottom, transparent 0, #000 22%, #000 78%, transparent 100%)",
       maskImage: "linear-gradient(to bottom, transparent 0, #000 22%, #000 78%, transparent 100%)" }}>
@@ -130,7 +141,7 @@ const KeyWord: React.FC<{ w: CaptionWord; next?: CaptionWord; t: number; last: b
 
 /** The keyword design: the page's lines in a dark box that never moves; a new page fades in as in "page". */
 const KeywordCaptions: React.FC<{ cap: CaptionLayout; t: number }> = ({ cap, t }) => {
-  const { size, lineHeight, band, pad, lines, pages } = cap;
+  const { size, lineHeight, pad, lines, pages } = cap;
   let i = -1;
   for (let k = 0; k < pages.length; k++) if (pages[k].start <= t) i = k;
   if (i < 0) return null;
@@ -142,8 +153,9 @@ const KeywordCaptions: React.FC<{ cap: CaptionLayout; t: number }> = ({ cap, t }
   const boxIn = afterGap ? interpolate(t - p.start, [0, 0.2], [0, 1], clamp) : 1;
   const rowH = size * lineHeight;
   const key = p.key;
+  const { left, width, bottom } = captionBox(cap);
   return (
-    <div data-probe="captions" style={{ position: "absolute", left: W - RAIL_X, width: band, bottom: H - CAPTION_BOTTOM, height: rowH * 2 + 2 * 14,
+    <div data-probe="captions" style={{ position: "absolute", left, width, bottom, height: rowH * 2 + 2 * 14,
       background: alpha(CANVAS, 0.94), borderRadius: 2 * RADIUS, opacity: Math.min(boxIn, out),
       display: "flex", alignItems: "center", justifyContent: "center", padding: `0 ${pad}px` }}>
       <div style={{ opacity: enter, transform: `translateY(${(1 - enter) * 10}px)`, isolation: "isolate" }}>

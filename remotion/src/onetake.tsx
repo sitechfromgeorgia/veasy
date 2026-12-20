@@ -12,8 +12,7 @@ import { directionalBlur } from "./motion_blur";
 // exactly 1), so text never moves while it is read. Everything here is arithmetic on the frame: no clock, no random.
 // The chrome (header, ticker, captions, footer) is not inside it: only the scene band rides the camera.
 
-const CY = (SCENE_TOP + SCENE_BOTTOM) / 2; // the camera's centre on screen: the middle of the scene band
-const CLIP_TOP = SCENE_TOP - 32; // the same band the loop's cross-fade clips to (outro.tsx LoopBack)
+// the camera's centre on screen and the band the loop's cross-fade clips to are read from the live profile per render
 
 /** Cubic ease in and out, exactly 0 and 1 at the ends (onetake.py ease). */
 export const ease = (u: number) => {
@@ -57,6 +56,8 @@ export const OneTakeBand: React.FC<{ i: number; children: React.ReactNode }> = (
   const cam = props.camera as Camera;
   const froms = props.scenes.map((s) => s.from);
   const c = camera(cam, froms, froms[i] + local);
+  const CY = (SCENE_TOP + SCENE_BOTTOM) / 2;
+  const CLIP_TOP = SCENE_TOP - 32;
   const tx = c.zoom * (cam.points[i][0] - c.x);
   const ty = c.zoom * (cam.points[i][1] - c.y);
   const rest = tx === 0 && ty === 0 && c.zoom === 1;
@@ -108,6 +109,8 @@ export const Thread: React.FC<{ i: number }> = ({ i }) => {
   const froms = props.scenes.map((s) => s.from);
   const c = camera(cam, froms, froms[i] + f);
   const cut = cam.cuts[i - 1];
+  const CY = (SCENE_TOP + SCENE_BOTTOM) / 2;
+  const CLIP_TOP = SCENE_TOP - 32;
   const d = bezier(cut);
   const len = getLength(d);
   const dotAt = ease(Math.min(1, c.u * 1.35)); // the dot leads: it reaches the new scene at about 0.74 of the window
@@ -146,6 +149,7 @@ export const Parallax: React.FC<{ frozen?: boolean }> = ({ frozen = false }) => 
   const kind = motif === "plain" ? "dots" : motif;
   const tile = kind === "icons" ? props.motifIcon : null;
   const base = motifCell(kind, !!tile);
+  const CY = (SCENE_TOP + SCENE_BOTTOM) / 2;
   return (
     <div style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
       {LAYERS.map((l, k) => {

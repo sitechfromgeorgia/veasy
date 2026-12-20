@@ -73,6 +73,14 @@ def constants(path=BRAND_TS):
     """The layout bands as remotion/src/brand.ts declares them: {W, H, SIDE, SCENE_TOP, ...} (+ RAIL_Y)."""
     text = pathlib.Path(path).read_text(encoding="utf-8")
     out = {k: int(v) for k, v in re.findall(r"export const ([A-Z_]+) = (\d+);", text)}
+    if "W" not in out or "H" not in out:
+        try:  # layout constants re-exported from profile.ts: merge, keeping brand.ts's RADIUS and other digits
+            from tt_shorts import profile
+            for k, v in profile.get("vertical").items():
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    out.setdefault(k, int(v))
+        except Exception:  # noqa: BLE001
+            pass
     out.setdefault("RAIL_Y", RAIL_Y)
     return out
 
@@ -164,9 +172,10 @@ def rules(report, cmaps=None, c=None):
         if region in ("scene", "map") and (y < c["SCENE_TOP"] - TOL or bottom > c["SCENE_BOTTOM"] + TOL):
             edge = f"ends at y={bottom:.0f}, below" if bottom > c["SCENE_BOTTOM"] + TOL else f"starts at y={y:.0f}, above"
             bad("band", t, f"{q} {edge} the scene band ({c['SCENE_TOP']}-{c['SCENE_BOTTOM']})")
-        if region not in CHROME and bottom > c["RAIL_Y"] + TOL and right > c["RAIL_X"] + TOL:
+        rail_x = c.get("RAIL_X")
+        if region not in CHROME and rail_x is not None and c.get("HAS_RAIL", True) and bottom > c["RAIL_Y"] + TOL and right > rail_x + TOL:
             bad("rail", t, f"{q} reaches x={right:.0f} below y={c['RAIL_Y']} (the like/share rail starts at "
-                           f"x={c['RAIL_X']})")
+                           f"x={rail_x})")
         seat = report.get("seat")
         if seat and region in ("scene", "card", "map") and x < seat["x"] + seat["w"] and right > seat["x"] and                 y < seat["y"] + seat["h"] and bottom > seat["y"] + TOL:
             bad("seat", t, f"{q} ends at y={bottom:.0f}, over the object's seat, which starts at y={seat['y']}",
@@ -245,7 +254,7 @@ def cmaps_for(public):
     return out
 
 
-def run_jobs(jobs, timeout=900):
+def run_jobs(jobs, timeout=1800):
     """Render probes (and stills when a job has "out") for several jobs in one browser (remotion/probe.mjs).
     jobs: [{"props", "public", "frames", "out"?, "name"?, "probe"?}] -> (rows per job, {"seconds", "bundle", ...})."""
     from tt_shorts import props as props_mod
@@ -275,11 +284,11 @@ def run_jobs(jobs, timeout=900):
     return per, done
 
 
-def judge(rows, public, frames, prefix=""):
+def judge(rows, public, frames, prefix="", profile=None):
     """One job's rows -> {"problems", "issues", "frames", "texts"}: a frame with no report is itself a problem."""
     errors = [x["error"] for x in rows if x.get("error")]
     reports = [x["probe"] for x in rows if x.get("probe")]
-    strings, issues = problems(reports, cmaps_for(public), prefix=prefix)
+    strings, issues = problems(reports, cmaps_for(public), c=profile, prefix=prefix)
     got = {r["frame"] for r in reports}
     lost = [f for f in frames if f not in got]
     if errors:
@@ -297,7 +306,7 @@ def check_work(work, p, out=None):
     job = {"props": str(pathlib.Path(work) / "props.json"), "public": str(pathlib.Path(work) / "public"),
            "frames": frames, "out": str(out) if out else None, "name": p["variant"]}
     per, done = run_jobs([job])
-    result = judge(per[0], job["public"], frames)
+    result = judge(per[0], job["public"], frames, profile=p.get("profile"))
     result["seconds"] = round(time.time() - t0, 1)
     shutil.rmtree(pathlib.Path(work) / "probe-serve", ignore_errors=True)
     return result
@@ -352,7 +361,7 @@ def story(story_path, fmt, look="auto", engine="silent", stills=None):
     # judges the film that will ship, then looks once more at the looks that changed
     moved = {}
     for k, ((lk, work, p, frames), rows) in enumerate(zip(built, per)):
-        got = relieve_seats(p, judge(rows, work / "public", frames))
+        got = relieve_seats(p, judge(rows, work / "public", frames, profile=p.get("profile")))
         if got:
             (work / "props.json").write_text(json.dumps(p, ensure_ascii=False), encoding="utf-8")
             moved[k] = got
@@ -361,10 +370,13 @@ def story(story_path, fmt, look="auto", engine="silent", stills=None):
             per[k] = rows
     result, found = {}, []
     for k, ((lk, work, p, frames), rows) in enumerate(zip(built, per)):
-        r = judge(rows, work / "public", frames, prefix=f"{lk}: " if len(chosen) > 1 else "")
+        r = judge(rows, work / "public", frames, prefix=f"{lk}: " if len(chosen) > 1 else "", profile=p.get("profile"))
         result[lk] = {"problems": r["problems"], "issues": r["issues"], "frames": frames, "texts": r["texts"],
-                      "scenes": [s["type"] for s in p["scenes"]], "stills": r["files"], "relieved": moved.get(k, [])}
+                      "scenes": [s["type"] for s in p["scenes"]], "stills": r["files"], "relieved": moved.get(k, []),
+                      **({"anchor": p["anchor"]} if p.get("anchor") is not None else {}),
+                      **{"aspect": p.get("aspect"), "profile": p.get("profile")}}
         found += r["problems"]
         shutil.rmtree(work / "probe-serve", ignore_errors=True)
     return {"story": str(pathlib.Path(story_path).resolve()), "engine": engine, "looks": result, "problems": found,
-            "seconds": round(time.time() - t0, 1), "bundle_built": done.get("built")}
+            "seconds": round(time.time() - t0, 1), "bundle_built": done.get("built"),
+            "aspect": result[chosen[0]].get("aspect") if chosen and result.get(chosen[0]) else None}

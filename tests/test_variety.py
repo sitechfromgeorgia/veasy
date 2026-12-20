@@ -206,6 +206,81 @@ class Picks(unittest.TestCase):
         self.assertEqual(r["scenes"]["most_used_share"], 1.0)  # every test video had the same scene order
 
 
+class AnchorVariety(unittest.TestCase):
+    """The anchor dimension is additive: shot/anchor/studio/camera and phrase variants balance, a story keeps its
+    pick, and default news history/fingerprint/novelty are untouched."""
+
+    def setUp(self):
+        self.home = tempfile.TemporaryDirectory()
+        self.env = mock.patch.dict(os.environ, {"VEASY_HOME": self.home.name})
+        self.env.start()
+        self.shots = [
+            {"id": "a_monitor_push", "anchor": "a", "studio": "monitor_wall", "camera": "push_in", "aspect": "vertical"},
+            {"id": "a_desk_pan", "anchor": "a", "studio": "desk_a", "camera": "pan", "aspect": "vertical"},
+            {"id": "b_monitor_pan", "anchor": "b", "studio": "monitor_wall", "camera": "pan", "aspect": "vertical"},
+            {"id": "b_desk_static", "anchor": "b", "studio": "desk_a", "camera": "static", "aspect": "vertical"},
+            {"id": "h_only", "anchor": "a", "studio": "desk_a", "camera": "pan", "aspect": "horizontal"},
+        ]
+        self.allowed = ["a_monitor_push", "a_desk_pan", "b_monitor_pan", "b_desk_static"]
+
+    def tearDown(self):
+        self.env.stop()
+        self.home.cleanup()
+
+    def test_a_run_balances_shots_anchors_studios_cameras_and_phrases(self):
+        picks = []
+        for i in range(16):
+            sid = f"anchor-{i}"
+            shot_id = variety.pick_anchor_shot("tbilisi-today", sid, self.shots, aspect="vertical", allowed=self.allowed)
+            shot = next(s for s in self.shots if s["id"] == shot_id)
+            intro = variety.pick_anchor_phrase("tbilisi-today", sid, ["მოგესალმებით.", "გამარჯობა."], "intro")
+            outro = variety.pick_anchor_phrase("tbilisi-today", sid, ["დეტალები ვებგვერდზეა.", "რჩებით ჩვენთან."], "outro")
+            variety.record_anchor("tbilisi-today", sid, {"enabled": True, "pack": "studio-v1", "shot": shot_id,
+                                                        "anchor": shot["anchor"], "studio": shot["studio"],
+                                                        "camera": shot["camera"], "aspect": "vertical",
+                                                        "voice": "anchor" if shot["anchor"] == "a" else "clear",
+                                                        "intro_phrase": intro, "outro_phrase": outro})
+            picks.append((shot_id, shot["anchor"], shot["studio"], shot["camera"], intro, outro))
+        for k, options in ((0, 4), (1, 2), (2, 2), (4, 2), (5, 2)):
+            vals = [p[k] for p in picks]
+            counts = [vals.count(v) for v in set(vals)]
+            self.assertEqual(len(set(vals)), options, k)
+            self.assertLessEqual(max(counts) - min(counts), 1, (k, counts))
+        cameras = [p[3] for p in picks]
+        self.assertEqual(set(cameras), {"push_in", "pan", "static"})  # the shots' own camera pairs
+        self.assertEqual((cameras.count("push_in"), cameras.count("pan"), cameras.count("static")), (4, 8, 4))
+        r = variety.report("tbilisi-today")["anchor"]
+        self.assertEqual(r["videos"], 16)
+        self.assertEqual(r["shot"]["distinct"], 4)
+
+    def test_the_picks_are_deterministic_and_a_story_keeps_its_own(self):
+        first = variety.pick_anchor_shot("tbilisi-today", "s1", self.shots, allowed=self.allowed)
+        self.assertEqual(first, variety.pick_anchor_shot("tbilisi-today", "s1", self.shots, allowed=self.allowed))
+        variety.record_anchor("tbilisi-today", "s1", {"enabled": True, "shot": first, "anchor": "a"})
+        # record_anchor is an upsert per story and keeps the story's shot valid
+        self.assertEqual(variety.pick_anchor_shot("tbilisi-today", "s1", self.shots, allowed=self.allowed), first)
+        variety.record_anchor("tbilisi-today", "s1", {"enabled": True, "shot": first, "anchor": "a"})
+        self.assertEqual(len(variety._anchor_rows("tbilisi-today")), 1)
+
+    def test_filters_by_aspect_and_allowed_ids(self):
+        self.assertIsNone(variety.pick_anchor_shot("tbilisi-today", "s", self.shots, aspect="horizontal", allowed=self.allowed))
+        self.assertEqual(variety.pick_anchor_shot("tbilisi-today", "s", self.shots, aspect="horizontal"), "h_only")
+        self.assertIsNone(variety.pick_anchor_shot("tbilisi-today", "s", self.shots, allowed=[]))
+
+    def test_anchor_history_does_not_change_default_news(self):
+        kit = {"hook": "stack", "motif": "grid", "enter": "rise", "transition": "line", "music": None}
+        before = variety.choose("tbilisi-today", "news-1", "cards", scenes=["hook", "stat", "end"])[0]
+        for i in range(8):
+            variety.record_anchor("tbilisi-today", f"anchor-{i}", {"enabled": True, "shot": "a_monitor_push", "anchor": "a",
+                                                                  "studio": "monitor_wall", "camera": "push_in"})
+        after = variety.choose("tbilisi-today", "news-1", "cards", scenes=["hook", "stat", "end"])[0]
+        self.assertEqual(before, after)
+        self.assertEqual(variety.history("tbilisi-today", 20), [])
+        self.assertEqual(variety.fingerprint(kit), variety.fingerprint({"hook": "stack", "motif": "grid", "enter": "rise",
+                                                                        "transition": "line", "music": None}))
+        self.assertNotIn("anchor", variety.FIELDS)
+
+
 class NoveltyGuard(unittest.TestCase):
     """A planned video too close to one of the brand's last 20 is re-rolled before the voice is paid for (ROADMAP
     D11): fingerprint (director, scenes, hook, motif, enter, transition, music), too close at 5 of 7 shared."""

@@ -4,14 +4,13 @@
 // both blocks are as wide as the column left of the like/share rail (RAIL_X) and end above the caption band.
 import React from "react";
 import { Easing, interpolate, useCurrentFrame } from "remotion";
-import { FONT, INK, LINE, LINE_STRONG, MUTED, RAIL_X, SIDE, W } from "../brand";
+import { FONT, HAS_RAIL, INK, LINE, LINE_STRONG, MUTED, RAIL_X, SIDE, W } from "../brand";
 import { marked } from "../marker";
 import type { Scene } from "../types";
 import { beat, fitSize, Frame, In, Kicker, measure } from "../ui";
 
-const INNER = W - 2 * SIDE; // 952
 // text that reaches the lower part stays left of the like/share rail (a card's content starts further right)
-const low = (inner: number) => Math.min(inner, RAIL_X - (W - inner) / 2);
+const low = (inner: number) => (HAS_RAIL && RAIL_X !== null ? Math.min(inner, RAIL_X - (W - inner) / 2) : inner);
 const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 const easeOut = Easing.out(Easing.cubic);
 
@@ -34,7 +33,7 @@ const Cell: React.FC<{ to: number; delay: number }> = ({ to, delay }) => {
 };
 
 /** Four numbers in a 2x2 grid (brushes/kpi-grid.json: exactly four items), a thin cross between the cells. */
-export const KpiGrid: React.FC<P> = ({ s, inner = INNER }) => {
+export const KpiGrid: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const width = low(inner) - 12; // clear of the rail's edge
   const cells = (s.items ?? [])
     .map((it) => (typeof it === "object" && it !== null
@@ -78,7 +77,7 @@ export const KpiGrid: React.FC<P> = ({ s, inner = INNER }) => {
 /** Three to five short headlines running right to left above the caption band (brushes/ticker.json). The kicker is
  *  drawn here, over the line, so the brush carries no headline. The moving line is the probe's `ticker` region: it
  *  leaves the frame by design, and its box is the column left of the rail, above the captions, by construction. */
-export const Ticker: React.FC<P> = ({ s, inner = INNER }) => {
+export const Ticker: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const frame = useCurrentFrame();
   const width = low(inner) - 8;
   const items = (s.items ?? []).filter((x): x is string => typeof x === "string" && x.trim() !== "").slice(0, 5);

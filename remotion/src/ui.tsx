@@ -1,14 +1,24 @@
 import React, { createContext, useContext } from "react";
 import { Img, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
-import { CANVAS, FONT, INK, LINE_STRONG, MARK_BG, MARK_INK, RED, T_PATH } from "./brand";
+import { CANVAS, CAPTION_BOTTOM, FONT, H, INK, LINE_STRONG, MARK_BG, MARK_INK, RED, SCENE_BOTTOM, T_PATH, W } from "./brand";
 import { Mark as NotationMark, marked } from "./marker";
 import { MediaCredit, SceneMedia } from "./media";
 import { counted, decimalsOf, group } from "./number";
-import type { Motion, Scene, ShortProps, Style, Variant } from "./types";
+import type { CaptionLayout, Motion, Scene, ShortProps, Style, Variant } from "./types";
 
 type Ctx = { v: Variant; props: ShortProps };
 export const Theme = createContext<Ctx>(null as unknown as Ctx);
 export const useTheme = () => useContext(Theme);
+
+// Caption box geometry (Captions.tsx): page/keyword are two lines + 28 px padding; roll is three rows + 24 px.
+// Horizontal page captions start above SCENE_BOTTOM; scenes reserve that overlap so DOM text never sits under them.
+const captionBoxHeight = (cap?: CaptionLayout | null) => !cap ? 0
+  : cap.design === "roll" ? (cap.size * cap.lineHeight + 10) * 3 + 24 : cap.size * cap.lineHeight * 2 + 28;
+export const captionTopOf = (cap?: CaptionLayout | null) => !cap ? SCENE_BOTTOM
+  : (cap.bottom ?? CAPTION_BOTTOM) - captionBoxHeight(cap);
+/** Extra bottom padding a flat horizontal scene leaves for the caption box (0 vertical; cards end above captions). */
+export const sceneCaptionReserve = (cap?: CaptionLayout | null) =>
+  !cap ? 0 : W > H ? Math.max(0, Math.ceil(SCENE_BOTTOM - captionTopOf(cap) + 8)) : 0;
 
 /** The director's motion numbers (tt_shorts/directors.py), or null: today's motion. */
 export const useMotion = (): Motion | null => useContext(Theme)?.props?.style?.motion ?? null;
@@ -199,15 +209,16 @@ export const Kicker: React.FC<{ text?: string; delay?: number }> = ({ text, dela
   const shown = useIn(delay);
   const t = useOpening() ? 1 : shown; // the opening's kicker is there at frame 0
   if (!text) return null;
+  const wide = W > H;
   if (v === "kinetic") {
     return (
       <span style={{ display: "inline-flex", alignItems: "center", gap: 16, background: INK, color: CANVAS, fontFamily: FONT, fontWeight: 700,
-        fontSize: 40, padding: "12px 24px 16px", clipPath: `inset(0 ${(1 - t) * 100}% 0 0)` }}>
+        fontSize: wide ? 28 : 40, padding: wide ? "8px 20px 12px" : "12px 24px 16px", clipPath: `inset(0 ${(1 - t) * 100}% 0 0)` }}>
         <Dot size={18} />{text}
       </span>
     );
   }
-  return <span style={{ opacity: t }}><Chip live>{text}</Chip></span>;
+  return <span style={{ opacity: t }}><Chip live size={wide ? 30 : 36}>{text}</Chip></span>;
 };
 
 /** A mask reveal that clips content along an edge and slides it in. */
@@ -614,7 +625,7 @@ export const Headline: React.FC<{
   size?: number;
   s?: Scene;
   kinetic?: boolean | "word" | "line" | "mask";
-}> = ({ text, delay = 4, size = 60, s, kinetic }) => {
+}> = ({ text, delay = 4, size = W > H ? 44 : 60, s, kinetic }) => {
   const { v } = useTheme();
   if (!text) return null;
   const mode = kinetic === true
@@ -677,13 +688,17 @@ export const CountUp: React.FC<{ to: number; delay?: number; frames?: number }> 
 /** Scene frame: kicker and headline on top, the body fills the rest of the scene band. A scene with a picture
  *  (media.tsx, tt_shorts/assets.py) gets it behind everything, and its label and credit in a row at the bottom. */
 export const Frame: React.FC<{ s: Scene; children: React.ReactNode; head?: boolean }> = ({ s, children, head = true }) => {
-  const { v } = useTheme();
+  const { v, props } = useTheme();
+  const reserve = (s.thread ?? s.vignette)?.reserve ?? 0;
+  // cards end above the captions; an anchor hook's own lower-third panel already clears them
+  const captionReserve = v === "cards" || s.anchor ? 0 : sceneCaptionReserve(props.captions);
   return (
     <>
       {s.media && <SceneMedia s={s} />}
-      {/* a scene that seats the film's object or a drawing keeps the room free (tt_shorts/thread.py, vignettes.py) */}
+      {/* a scene that seats the film's object or a drawing keeps the room free (tt_shorts/thread.py, vignettes.py);
+          horizontal flat scenes also reserve the caption overlap at the foot of the scene band */}
       <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", boxSizing: "border-box",
-        paddingBottom: (s.thread ?? s.vignette)?.reserve ?? 0 }}>
+        paddingBottom: reserve + captionReserve }}>
         {head && (
           <div>
             <Kicker text={s.kicker} />

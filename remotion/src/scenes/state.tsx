@@ -3,18 +3,17 @@
 // idea keeps the two words and the rail.
 import React from "react";
 import { useCurrentFrame } from "remotion";
-import { FONT, INK, LINE, MUTED, RAIL_X, SIDE, W } from "../brand";
+import { FONT, HAS_RAIL, INK, LINE, MUTED, RAIL_X, SIDE, W } from "../brand";
 import { threadT } from "../thread";
 import type { Scene } from "../types";
 import { Dot, fitSize, Frame, In } from "../ui";
 
-const INNER = W - 2 * SIDE;
 const RAIL = 40; // the words' indent: the rail the dot moves on
 
-export const State: React.FC<{ s: Scene; inner?: number }> = ({ s, inner = INNER }) => {
+export const State: React.FC<{ s: Scene; inner?: number }> = ({ s, inner = W - 2 * SIDE }) => {
   const frame = useCurrentFrame();
   const t = s.thread ? threadT(s, frame) : Math.min(1, frame / Math.max(1, s.duration * 0.8));
-  const width = Math.min(inner, RAIL_X - (W - inner) / 2) - RAIL;
+  const width = (HAS_RAIL && RAIL_X !== null ? Math.min(inner, RAIL_X - (W - inner) / 2) : inner) - RAIL;
   const size = fitSize([s.was ?? "", s.now ?? ""], width, 60, 40);
   const row = size * 1.2 + 16;
   const line = (text: string | undefined, on: boolean) => (

@@ -164,7 +164,7 @@ class Assignment(unittest.TestCase):
         # sources, agree and chapter have no example line (code fills them; agree comes with its rubric's brief)
         # the union of both sides: [\w-] for the local side's hyphenated types (map-focus, kpi-grid), and origin/main's
         # plate, figures and state left out like sources, agree and chapter
-        self.assertEqual(set(re.findall(r'\{"type": "([\w-]+)"', plain)), set(engine.SCENES) - {"sources", "agree", "chapter", "plate", "figures", "state"})
+        self.assertEqual(set(re.findall(r'\{"type": "([\w-]+)"', plain)), set(engine.SCENES) - {"sources", "agree", "chapter", "plate", "figures", "state", "anchor"})
 
     def test_a_writer_set_director_is_dropped(self):
         answer = json.loads((ROOT / "stories" / "24835.json").read_text(encoding="utf-8"))

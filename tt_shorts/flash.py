@@ -31,7 +31,8 @@ MAX_CHANGES = 6  # in any one second: 3 flashes, a pair of changes each
 AREA = 0.25  # the share of the screen those flashes may not exceed
 RED_SHARE = 0.8  # WCAG 2.3.1: saturated red is R / (R + G + B) at or above this
 RED_GAIN = 320.0  # and its measure is (R - G - B) x this
-GRID = (27, 48)  # cells across and down: 40 px each on a 1080x1920 frame
+GRID = (27, 48)  # cells across and down: 40 px each on a 1080x1920 frame (vertical default, exact)
+CELL_PX = 40  # a cell is 40 px on the frame; the grid derives from the active profile (horizontal: 48x27)
 
 _LINEAR = np.array([(c / 12.92) if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
                     for c in (v / 255 for v in range(256))], dtype=np.float32)  # sRGB byte -> linear light
@@ -95,13 +96,24 @@ def judge(rgb, fps=FPS):
             "seconds": round(rgb.shape[0] / fps, 2), "limit": AREA}
 
 
-def frames_of(path, grid=GRID, fps=FPS):
+def grid_for(profile=None):
+    """Cells across and down for a layout profile: 40 px a cell; vertical 1080x1920 -> 27x48, horizontal -> 48x27."""
+    if not profile:
+        return GRID
+    from tt_shorts import profile as profile_mod
+    p = profile_mod.get(profile) if isinstance(profile, str) else profile
+    return (max(1, round(p["W"] / CELL_PX)), max(1, round(p["H"] / CELL_PX)))
+
+
+def frames_of(path, grid=GRID, fps=FPS, profile=None):
     """A video's every frame at grid cells -> frames x cells x 3 bytes, or None when ffmpeg can't read it."""
+    if profile is not None:
+        grid = grid_for(profile)
     w, h = grid
     try:
         r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:v:0", "-vf",
                             f"fps={fps},scale={w}:{h}:flags=area", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
-                           capture_output=True, timeout=600)
+                           capture_output=True, timeout=1200)
     except (OSError, subprocess.SubprocessError):
         return None
     size = w * h * 3
@@ -111,9 +123,9 @@ def frames_of(path, grid=GRID, fps=FPS):
     return np.frombuffer(r.stdout, dtype=np.uint8, count=n * size).reshape(n, h * w, 3)
 
 
-def measure(path):
+def measure(path, profile=None):
     """judge() of a video file; {"checked": False} when it can't be read."""
-    rgb = frames_of(path)
+    rgb = frames_of(path, profile=profile)
     return judge(rgb) if rgb is not None else {"checked": False}
 
 

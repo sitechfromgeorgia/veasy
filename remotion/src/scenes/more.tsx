@@ -2,16 +2,15 @@
 // function of the frame; colors come from the brand pack (brand.ts), the accent only for the dot ("now").
 import React from "react";
 import { Easing, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
-import { CANVAS, FONT, INK, LINE, LINE_STRONG, MUTED, PANEL, RADIUS, RAIL_X, RED, SIDE, W } from "../brand";
+import { CANVAS, FONT, HAS_RAIL, INK, LINE, LINE_STRONG, MUTED, PANEL, RADIUS, RAIL_X, RED, SIDE, W } from "../brand";
 import { marked } from "../marker";
 import { ObjectArt, threadT } from "../thread";
 import type { ArtNode, Scene } from "../types";
 import { beat, Chip, Dot, fitSize, Frame, In, measure, stepped, useIn, useTheme } from "../ui";
 import { boilPathD, boilPoint, boilTickFor, isCurvedStroke, taperedOutline } from "../ink";
 
-const INNER = W - 2 * SIDE; // 952
 // text that reaches the lower part stays left of the like/share rail (a card's content starts further right)
-const low = (inner: number) => Math.min(inner, RAIL_X - (W - inner) / 2);
+const low = (inner: number) => (HAS_RAIL && RAIL_X !== null ? Math.min(inner, RAIL_X - (W - inner) / 2) : inner);
 const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 const easeOut = Easing.out(Easing.cubic);
 
@@ -193,7 +192,7 @@ export const artNode = (n: ArtNode, key: number, c: ArtCtx, drawing: number | nu
 };
 
 /** A line drawing of what the story is about (tt_shorts/art.py sanitizes the writer's SVG into s.art). */
-export const Draw: React.FC<P> = ({ s, inner = INNER }) => {
+export const Draw: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const { props } = useTheme();
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
@@ -228,7 +227,7 @@ export const Draw: React.FC<P> = ({ s, inner = INNER }) => {
 // ---------------------------------------------------------------- pair
 
 /** Two sides: two cards with a drawn divider between them (the optional word on it, else the dot). */
-export const Pair: React.FC<P> = ({ s, inner = INNER }) => {
+export const Pair: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const items = (s.items ?? []).slice(0, 2).map((it) => (typeof it === "string" ? { title: it } : it));
   const width = low(inner);
   const size = fitSize(items.map((it) => it.title ?? ""), width - 96, 96, 48);
@@ -264,7 +263,7 @@ export const Pair: React.FC<P> = ({ s, inner = INNER }) => {
 // ---------------------------------------------------------------- steps
 
 /** 2-4 steps in order; each arrow draws itself just before its step rises in; the current step is filled. */
-export const Steps: React.FC<P> = ({ s, inner = INNER }) => {
+export const Steps: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const items = (s.items ?? []).slice(0, 4).map((it) => (typeof it === "string" ? it : it.title ?? it.label ?? ""));
   const frame = useCurrentFrame();
   const ground = useGround();
@@ -318,7 +317,7 @@ const Unit: React.FC<{ text?: string }> = ({ text }) =>
   ) : null;
 
 /** 2-5 values as bars from zero, growing one after another; the largest is ink with the dot, the rest muted. */
-export const Bars: React.FC<P> = ({ s, inner = INNER }) => {
+export const Bars: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const items = (s.items ?? []).slice(0, 5).filter((it): it is { label: string; value: number } =>
     typeof it !== "string" && typeof it.value === "number");
   const frame = useCurrentFrame();
@@ -361,7 +360,7 @@ export const Bars: React.FC<P> = ({ s, inner = INNER }) => {
 };
 
 /** 3-8 values over time: the line draws itself left to right, points appear as it passes, the dot sits on "now". */
-export const Trend: React.FC<P> = ({ s, inner = INNER }) => {
+export const Trend: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const items = (s.items ?? []).slice(0, 8).filter((it): it is { label: string; value: number } =>
     typeof it !== "string" && typeof it.value === "number");
   const frame = useCurrentFrame();
@@ -369,7 +368,7 @@ export const Trend: React.FC<P> = ({ s, inner = INNER }) => {
   const { fps } = useVideoConfig();
   const width = low(inner);
   if (items.length < 2) return null;
-  const height = inner < INNER - 40 ? 400 : 480;
+  const height = inner < W - 2 * SIDE - 40 ? 400 : 480;
   const padT = 96, padB = 72, padX = 28;
   const vals = items.map((it) => it.value);
   const lo = Math.min(...vals), hi = Math.max(...vals);
@@ -416,7 +415,7 @@ export const Trend: React.FC<P> = ({ s, inner = INNER }) => {
 };
 
 /** One value then and now: the old one muted, an arrow draws, the new one rolls up from the old to its value. */
-export const Change: React.FC<P> = ({ s, inner = INNER }) => {
+export const Change: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const frame = useCurrentFrame();
   const width = low(inner);
   const b = s.before, a = s.after;
@@ -472,7 +471,7 @@ export const Change: React.FC<P> = ({ s, inner = INNER }) => {
 
 /** 2-4 number tiles: each a label, its number counted up, and its own unit (tiles may differ in unit, bars may not).
  *  Two tiles stack; three or four make a grid of two columns (a third tile spans both). Ink and muted only. */
-export const Figures: React.FC<P> = ({ s, inner = INNER }) => {
+export const Figures: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const items = (s.items ?? []).slice(0, 4).filter((it): it is { label: string; value: number; unit?: string } =>
     typeof it !== "string" && typeof it.value === "number");
   const frame = useCurrentFrame();

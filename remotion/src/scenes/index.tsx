@@ -1,6 +1,6 @@
 import React from "react";
 import { interpolate, useCurrentFrame, useVideoConfig } from "remotion";
-import { CANVAS, fill, FONT, INK, LINE, LINE_STRONG, MUTED, ON_ACCENT, PANEL, QR_LIGHT, RADIUS, RAIL_X, RED, SIDE, W } from "../brand";
+import { CANVAS, fill, FONT, H, HAS_RAIL, INK, LINE, LINE_STRONG, MUTED, ON_ACCENT, PANEL, QR_LIGHT, RADIUS, RAIL_X, RED, SCENE_BOTTOM, SCENE_TOP, SIDE, W } from "../brand";
 import type { Scene } from "../types";
 import { MapWhere } from "./map";
 import { KpiGrid, Ticker } from "./context";
@@ -8,6 +8,7 @@ import { Agree, Chapter } from "./rubrics";
 import { Mark, marked } from "../marker";
 import { Compare, flapSize, Link, Rail, Share, StatNumber } from "./brushes";
 import { Bars, Change, Draw, Figures, Pair, Steps, Trend } from "./more";
+import { Anchor } from "./anchor";
 import { Plate } from "./plate";
 import { isoSpan, Isotype, railWidth, Sign } from "./sign";
 import { State } from "./state";
@@ -16,17 +17,18 @@ import { Budget, Calendar, Checklist, Countdown, Glossary, Impact, Ranking, Rout
 import { Kinetic, Odometer } from "./motion";
 import { Chart, Gauge, Sparkline } from "./data";
 import {
-  beat, Chip, CountUp, Dot, fitSize, Frame, group, In, Kicker, Logo, measure, spokenWordFrames, stepped, useIn, useOpening, useStyle, useTheme,
+  beat, captionTopOf, Chip, CountUp, Dot, fitSize, Frame, group, In, Kicker, Logo, measure, sceneCaptionReserve, spokenWordFrames, stepped,
+  useIn, useOpening, useStyle, useTheme,
 } from "../ui";
 
-const INNER = W - 2 * SIDE; // 952
 // text that reaches the lower part stays left of the like/share rail (a card's content starts further right)
-const low = (inner: number) => Math.min(inner, RAIL_X - (W - inner) / 2);
-const MID = 2 * (RAIL_X - W / 2); // 800: the widest centered text that still ends left of the rail
+const low = (inner: number) => (HAS_RAIL && RAIL_X !== null ? Math.min(inner, RAIL_X - (W - inner) / 2) : inner);
+// the widest centered text that still ends left of the near rail (800 vertical); without one, the full content width
+const mid = () => (HAS_RAIL && RAIL_X !== null ? 2 * (RAIL_X - W / 2) : W - 2 * SIDE);
 
-type P = { s: Scene; inner?: number };
+type P = { s: Scene; inner?: number; room?: number };
 
-export const Hook: React.FC<P> = ({ s, inner = INNER }) => {
+export const Hook: React.FC<P> = ({ s, inner = W - 2 * SIDE, room }) => {
   const { v, props } = useTheme();
   const { hook } = useStyle();
   const frame = useCurrentFrame();
@@ -46,10 +48,49 @@ export const Hook: React.FC<P> = ({ s, inner = INNER }) => {
   const bracket = hook === "bracket";
   const rail = hook === "rail";
 
+  const wide = W > H;
+  const anchor = !!s.anchor;
+  const inCards = v === "cards";
+  const showChips = !(wide && inCards);
   const widthPadding = badge ? 64 : bracket ? 68 : rail ? 36 : (kinetic || blocks ? 48 : 8);
   const width = (inner - widthPadding) * 0.92;
-  const size = fitSize(lead || (split && lines.length > 1) ? lines.slice(1) : lines, width, kinetic ? 176 : 160, 44);
-  const leadSize = fitSize([lines[0] ?? ""], width, 72, 40);
+  // a wide card's picture area is ~400 px high: a little smaller type keeps three lines, the rule and the chips apart
+  const maxLine = wide && inCards ? 84 : wide ? 96 : kinetic ? 176 : 160;
+  const minSize = wide ? 28 : anchor ? 36 : 44;
+  // Keep hook content inside its real container: a lower-third panel, a horizontal card, or the caption-safe band.
+  const cardH = wide ? Math.min(SCENE_BOTTOM, Math.floor(captionTopOf(props.captions) - 12)) : SCENE_BOTTOM;
+  const frameRoom = inCards ? cardH - SCENE_TOP - 4 - 48 - 120 : (SCENE_BOTTOM - SCENE_TOP) - sceneCaptionReserve(props.captions);
+  const roomH = anchor && room ? room : frameRoom;
+  const compact = wide || anchor;
+  const gapTop = anchor ? (wide ? 12 : 28) : (wide ? 24 : 48);
+  const rubricGap = anchor ? (wide ? 10 : 16) : (wide ? 16 : 28);
+  const ruleMargin = anchor ? (wide ? 12 : 20) : (wide ? 20 : 40);
+  const chipsMargin = anchor ? (wide ? 12 : 20) : (wide ? 20 : 48);
+  const chipSize = wide ? 30 : anchor ? 34 : 38;
+  const quietMB = anchor ? (wide ? 12 : 16) : 20;
+  const splitMarginY = anchor ? (wide ? 8 : 14) : 18;
+  // estimate the vertical stack to choose a line size that fits three-line headlines, chips and the rule
+  const chipH = (fs: number) => fs + Math.round(fs * 0.94) + 4;
+  const rubricH = props.rubric ? chipH(wide ? 30 : 40) + rubricGap : 0;
+  const kickerH = kinetic ? (wide ? 48 : 68) : chipH(wide ? 30 : 36);
+  const extraFrame = badge ? 60 : bracket ? 32 : 0;
+  const chipsH = showChips ? chipsMargin + chipH(chipSize) : 0;
+  const splitH = split ? 4 + 2 * splitMarginY : 0;
+  const quietN = (lead || (split && lines.length > 1)) && lines.length > 1 ? 1 : 0;
+  const blockN = lines.filter((_, i) => blocks || (kinetic && hook === "stack" && i === lines.length - 1)).length;
+  const stackH = (bold: number, leadS: number) => {
+    const quietPart = quietN ? leadS * 1.16 + quietMB + (hook === "underline" ? 16 : 0) : 0;
+    const boldCount = Math.max(0, lines.length - quietN);
+    const boldPart = boldCount * (bold * 1.16 + (hook === "underline" ? 16 : 0)) + blockN * (12 + bold * 0.1);
+    return rubricH + kickerH + gapTop + extraFrame + quietPart + boldPart + splitH + ruleMargin + 28 + chipsH;
+  };
+  let size = fitSize(lead || (split && lines.length > 1) ? lines.slice(1) : lines, width, maxLine, minSize);
+  let leadSize = fitSize([lines[0] ?? ""], width, wide ? 56 : 72, wide ? 32 : 40);
+  if (compact) {
+    while (size > (wide ? 24 : minSize) && stackH(size, leadSize) > roomH - 6) size -= 4;
+    while (leadSize > 28 && stackH(size, leadSize) > roomH - 6) leadSize -= 4;
+    while (size > 24 && stackH(size, leadSize) > roomH - 6) size -= 2;
+  }
 
   // the opening (frame 0 decides the swipe): the rule is half drawn and the dot is there; underlines draw quickly
   const opening = useOpening();
@@ -86,7 +127,7 @@ export const Hook: React.FC<P> = ({ s, inner = INNER }) => {
                 whiteSpace: "nowrap", color: block ? CANVAS : quiet ? MUTED : INK, background: block ? INK : "transparent",
                 display: "inline-block", padding: block ? `0 ${fs * 0.14}px ${fs * 0.1}px` : 0,
                 transform: pulse === 1.0 ? undefined : `scale(${pulse})`, transformOrigin: "left center",
-                marginTop: block ? 12 : 0, marginBottom: quiet ? 20 : hook === "underline" ? 16 : 0 }}>
+                marginTop: block ? 12 : 0, marginBottom: quiet ? quietMB : hook === "underline" ? 16 : 0 }}>
                 {marked(s, `lines.${i}`, l, { px: fs, inverted: block })}
                 {hook === "underline" && (
                   <div style={{ position: "absolute", left: 0, bottom: -6, height: 8, width: `${rule * 100}%`, background: INK }} />
@@ -94,13 +135,13 @@ export const Hook: React.FC<P> = ({ s, inner = INNER }) => {
               </div>
             </In>
             {split && lines.length > 1 && i === 0 && (
-              <div style={{ height: 4, width: `${bar * 100}%`, background: INK, margin: "18px 0" }} />
+              <div style={{ height: 4, width: `${bar * 100}%`, background: INK, margin: `${splitMarginY}px 0` }} />
             )}
           </React.Fragment>
         );
       })}
       {split && lines.length <= 1 && (
-        <div style={{ height: 4, width: `${bar * 100}%`, background: INK, margin: "18px 0" }} />
+        <div style={{ height: 4, width: `${bar * 100}%`, background: INK, margin: `${splitMarginY}px 0` }} />
       )}
     </>
   );
@@ -109,7 +150,7 @@ export const Hook: React.FC<P> = ({ s, inner = INNER }) => {
     <Frame s={s} head={false}>
       {props.rubric && (
         // the rubric's chip (tt_shorts/rubrics.py chip(): code's text), there from frame 0 like the kicker
-        <In><div style={{ marginBottom: 28 }}><Chip size={40}>{props.rubric}</Chip></div></In>
+        <In><div style={{ marginBottom: rubricGap }}><Chip size={wide ? 30 : 40}>{props.rubric}</Chip></div></In>
       )}
       <In><Kicker text={s.kicker ?? props.category} /></In>
       {badge ? (
@@ -120,7 +161,7 @@ export const Hook: React.FC<P> = ({ s, inner = INNER }) => {
             background: PANEL,
             borderRadius: RADIUS,
             padding: "28px 32px",
-            marginTop: 48,
+            marginTop: gapTop,
           }}
         >
           <div style={{ position: "absolute", top: 24, right: 28 }}>
@@ -135,14 +176,14 @@ export const Hook: React.FC<P> = ({ s, inner = INNER }) => {
             borderLeft: `6px solid ${INK}`,
             borderRight: `6px solid ${INK}`,
             padding: "16px 28px",
-            marginTop: 48,
+            marginTop: gapTop,
             display: "inline-block",
           }}
         >
           {renderLines()}
         </div>
       ) : rail ? (
-        <div style={{ position: "relative", paddingLeft: 28, marginTop: 48 }}>
+        <div style={{ position: "relative", paddingLeft: 28, marginTop: gapTop }}>
           <div
             style={{
               position: "absolute",
@@ -166,32 +207,37 @@ export const Hook: React.FC<P> = ({ s, inner = INNER }) => {
           {renderLines()}
         </div>
       ) : (
-        <div style={{ marginTop: 48 }}>
+        <div style={{ marginTop: gapTop }}>
           {renderLines()}
         </div>
       )}
-      <div style={{ display: "flex", alignItems: "center", marginTop: 40, gap: 0 }}>
-        <div style={{ height: 8, width: 400 * bar, background: INK }} />
+      <div style={{ display: "flex", alignItems: "center", marginTop: ruleMargin, gap: 0 }}>
+        <div style={{ height: 8, width: (wide ? 560 : 400) * bar, background: INK }} />
         <span style={{ transform: `scale(${opening ? 1 : bar})` }}><Dot size={28} pulse /></span>
       </div>
-      <In delay={14 + lines.length * 5}>
-        <div style={{ display: "flex", gap: 16, marginTop: 48 }}>
-          {/* A brand film has no sources of its own, so an empty list draws no chip instead of „0 წყარო“. */}
-          {props.sources.length > 0 && (
-            <Chip solid size={38}>{fill(props.brand.strings.outlets, { n: props.sources.length })}</Chip>
-          )}
-          <Chip size={38}>{props.when}</Chip>
-        </div>
-      </In>
+      {showChips && (
+        <In delay={14 + lines.length * 5}>
+          <div style={{ display: "flex", gap: 16, marginTop: chipsMargin }}>
+            {/* A brand film has no sources of its own, so an empty list draws no chip instead of „0 წყარო“. */}
+            {props.sources.length > 0 && (
+              <Chip solid size={chipSize}>{fill(props.brand.strings.outlets, { n: props.sources.length })}</Chip>
+            )}
+            <Chip size={chipSize}>{props.when}</Chip>
+          </div>
+        </In>
+      )}
     </Frame>
   );
 };
 
-export const Stat: React.FC<P> = ({ s, inner = INNER }) => {
+export const Stat: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const value = s.value ?? 0;
   const text = `${s.prefix ?? ""}${group(value)}${s.suffix ?? ""}`;
   const iso = Boolean(s.isotype && s.glyph); // a count of 2-30 things, drawn as that many icons (tt_shorts/icons.py)
-  const size = s.style === "flap" ? flapSize(text, low(inner), iso ? 240 : 300) : fitSize([text], inner, iso ? 240 : 360, 120);
+  const wide = W > H;
+  const tightWide = wide && inner < W - 2 * SIDE - 40; // a horizontal card has less height under its header
+  const size = s.style === "flap" ? flapSize(text, low(inner), tightWide ? 96 : wide ? 140 : iso ? 240 : 300)
+    : fitSize([text], inner, tightWide ? 112 : wide ? 160 : iso ? 240 : 360, tightWide ? 56 : wide ? 64 : 120);
   const span = iso ? isoSpan(s.duration) : 32;
   const frame = useCurrentFrame();
   const cells = 20;
@@ -205,18 +251,18 @@ export const Stat: React.FC<P> = ({ s, inner = INNER }) => {
           <Mark s={s} field="value" px={size}><StatNumber s={s} value={value} delay={4} frames={span} size={size} /></Mark>
         </div>
       </In>
-      {iso ? <Isotype s={s} width={railWidth(inner)} height={inner < INNER - 40 ? 300 : 380} delay={4} span={span} /> : (
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 48, width: low(inner) }}>
+      {iso ? <Isotype s={s} width={railWidth(inner)} height={tightWide ? 110 : wide ? 150 : inner < W - 2 * SIDE - 40 ? 300 : 380} delay={4} span={span} /> : (
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: tightWide ? 14 : wide ? 24 : 48, width: low(inner) }}>
         {Array.from({ length: cells }, (_, i) => (
-          <div key={i} style={{ flex: 1, height: 40, borderRadius: 4, background: i < fill ? INK : "transparent",
+          <div key={i} style={{ flex: 1, height: tightWide ? 20 : wide ? 24 : 40, borderRadius: 4, background: i < fill ? INK : "transparent",
             border: `2px solid ${i < fill ? INK : LINE_STRONG}` }} />
         ))}
         <Dot size={24} pulse />
       </div>)}
       <In delay={14} at={beat(s, "label")}>
-        <div style={{ fontFamily: FONT, fontWeight: 700, fontSize: 64, lineHeight: 1.2, color: INK, marginTop: iso ? 40 : 48,
-          maxWidth: iso ? railWidth(inner) : low(inner) }}>
-          {marked(s, "label", s.label, { px: 64 })}
+        <div style={{ fontFamily: FONT, fontWeight: 700, fontSize: tightWide ? 36 : wide ? 44 : 64, lineHeight: tightWide ? 1.15 : 1.2, color: INK,
+          marginTop: tightWide ? 12 : wide ? 20 : iso ? 40 : 48, maxWidth: iso ? railWidth(inner) : low(inner) }}>
+          {marked(s, "label", s.label, { px: tightWide ? 36 : wide ? 44 : 64 })}
         </div>
       </In>
     </Frame>
@@ -228,13 +274,53 @@ const split = (x?: string) => {
   return b ? { day: a, time: b } : { day: "", time: a };
 };
 
-export const Timeline: React.FC<P> = ({ s, inner = INNER }) => {
+export const Timeline: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const a = split(s.start), b = split(s.end);
   const frame = useCurrentFrame();
   // the run from the start to the end: its own sweep, then a stage a beat; the end lights when it arrives
   const run = stepped(s, frame, interpolate(frame, [12, 44], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp",
     easing: (x) => 1 - Math.pow(1 - x, 3) }), 16);
-  const tight = inner < INNER - 40; // inside a card there is less height
+  const tight = inner < W - 2 * SIDE - 40; // inside a card there is less height
+  const wide = W > H;
+  if (wide) {
+    // horizontal: start and end blocks flank a horizontal track; label under it; stays above the caption box
+    const hSize = fitSize([a.time, b.time], Math.max(160, inner - 460), tight ? 72 : 88, 56);
+    const hBlock = (d: { day: string; time: string }, muted: boolean, delay: number, align: "left" | "right") => (
+      <In delay={delay} style={{ flexShrink: 0 }}>
+        <div style={{ textAlign: align }}>
+          <div style={{ fontFamily: FONT, fontWeight: 600, fontSize: 44, lineHeight: 1.1, color: MUTED, whiteSpace: "nowrap" }}>{d.day}</div>
+          <div style={{ fontFamily: FONT, fontWeight: 700, fontSize: hSize, lineHeight: 1.04, color: muted ? MUTED : INK, whiteSpace: "nowrap" }}>{d.time}</div>
+        </div>
+      </In>
+    );
+    return (
+      <Frame s={s}>
+        <div style={{ width: low(inner), display: "flex", flexDirection: "column" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 24, padding: "0 24px", boxSizing: "border-box" }}>
+            {hBlock(a, false, 4, "left")}
+            <div style={{ flex: 1, position: "relative", height: 48, minWidth: 160, overflow: "hidden" }}>
+              <div style={{ position: "absolute", left: 0, right: 0, top: 21, height: 6, borderRadius: 3, background: LINE_STRONG }} />
+              <div style={{ position: "absolute", left: 0, top: 21, width: `${run * 100}%`, height: 6, borderRadius: 3, background: INK }} />
+              <div style={{ position: "absolute", left: -9, top: 15, width: 18, height: 18, borderRadius: 9, background: INK }} />
+              <div style={{ position: "absolute", left: `calc(${run * 100}% - 12px)`, top: 12, width: 24, height: 24, borderRadius: 12,
+                background: RED }} />
+              <div style={{ position: "absolute", right: -9, top: 15, width: 18, height: 18, borderRadius: 9,
+                border: `4px solid ${LINE_STRONG}`, boxSizing: "border-box" }} />
+            </div>
+            {hBlock(b, run < 0.98, 18, "right")}
+          </div>
+          {s.label && (
+            <In delay={28} at={beat(s, "label")}>
+              <div style={{ fontFamily: FONT, fontWeight: 700, fontSize: tight ? 32 : 36, lineHeight: 1.2, color: INK,
+                marginTop: tight ? 12 : 16, maxWidth: low(inner) }}>
+                {marked(s, "label", s.label, { px: tight ? 32 : 36 })}
+              </div>
+            </In>
+          )}
+        </div>
+      </Frame>
+    );
+  }
   // keep the right-hand date clear of the like/share rail (x=940): fit inside the text column, not the frame
   const size = fitSize([a.time, b.time], inner - 260, tight ? 176 : 220, 96);
   const H_ = tight ? 440 : 600;
@@ -260,8 +346,8 @@ export const Timeline: React.FC<P> = ({ s, inner = INNER }) => {
         </div>
       </div>
       <In delay={28} at={beat(s, "label")}>
-        <div style={{ fontFamily: FONT, fontWeight: 700, fontSize: tight ? 48 : 56, lineHeight: 1.2, color: INK, marginTop: tight ? 24 : 40,
-          maxWidth: low(inner) }}>
+        <div style={{ fontFamily: FONT, fontWeight: 700, fontSize: tight ? 48 : 56, lineHeight: 1.2, color: INK,
+          marginTop: tight ? 24 : 40, maxWidth: low(inner) }}>
           {marked(s, "label", s.label, { px: tight ? 48 : 56 })}
         </div>
       </In>
@@ -278,7 +364,7 @@ export const MapFocus: React.FC<P> = (p) => (p.s.map
   ? <MapWhere {...p} mode="focus" />
   : <GridWhere {...p} s={{ ...p.s, place: p.s.place ?? p.s.region }} />);
 
-const GridWhere: React.FC<P> = ({ s, inner = INNER }) => {
+const GridWhere: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const frame = useCurrentFrame();
   // the pin drops, then bounces once on every beat of the scene's steps (tt_shorts/beats.py) and rests as before
   const bounce = (s.beats?.steps ?? []).reduce((a, f) =>
@@ -289,12 +375,13 @@ const GridWhere: React.FC<P> = ({ s, inner = INNER }) => {
   const words = String(s.place ?? "").split(" ").filter(Boolean);
   const half = Math.ceil(words.length / 2);
   const placeLines = words.length > 2 ? [words.slice(0, half).join(" "), words.slice(half).join(" ")] : [String(s.place ?? "")];
-  // The name sits low and centered: it stays inside MID so it ends left of the rail. A card has less height, so its
+  // The name sits low and centered: it stays inside mid() so it ends left of the rail. A card has less height, so its
   // map is shorter and the pin smaller (the layout probe found the sub line on the card's footer).
-  const width = Math.min(inner, MID);
-  const size = fitSize(placeLines, width, 148, 54);
-  const tight = inner < INNER - 40;
-  const mapH = tight ? 340 : 460, cy = tight ? 230 : 300, pinK = tight ? 0.72 : 1;
+  const wide = W > H;
+  const width = Math.min(inner, mid());
+  const size = fitSize(placeLines, width, wide ? 88 : 148, wide ? 44 : 54);
+  const tight = inner < W - 2 * SIDE - 40;
+  const mapH = wide ? 240 : tight ? 340 : 460, cy = wide ? 140 : tight ? 230 : 300, pinK = wide ? 0.42 : tight ? 0.72 : 1;
   return (
     <Frame s={s}>
       <div style={{ position: "relative", height: mapH }}>
@@ -319,12 +406,12 @@ const GridWhere: React.FC<P> = ({ s, inner = INNER }) => {
       </div>
       <In delay={10}>
         <div style={{ fontFamily: FONT, fontWeight: 700, fontSize: size, lineHeight: 1.12, color: INK, textAlign: "center",
-          marginTop: 32, maxWidth: width, marginLeft: "auto", marginRight: "auto" }}>{placeLines.map((l, i) => <div key={i}>{l}</div>)}</div>
+          marginTop: wide ? 16 : 32, maxWidth: width, marginLeft: "auto", marginRight: "auto" }}>{placeLines.map((l, i) => <div key={i}>{l}</div>)}</div>
       </In>
       <In delay={16} at={beat(s, "sub")}>
-        <div style={{ fontFamily: FONT, fontWeight: 600, fontSize: 44, lineHeight: 1.3, color: MUTED, textAlign: "center", marginTop: 16,
-          maxWidth: width, marginLeft: "auto", marginRight: "auto" }}>
-          {marked(s, "sub", s.sub, { px: 44 })}
+        <div style={{ fontFamily: FONT, fontWeight: 600, fontSize: wide ? 32 : 44, lineHeight: 1.3, color: MUTED, textAlign: "center",
+          marginTop: wide ? 8 : 16, maxWidth: width, marginLeft: "auto", marginRight: "auto" }}>
+          {marked(s, "sub", s.sub, { px: wide ? 32 : 44 })}
         </div>
       </In>
     </Frame>
@@ -333,9 +420,44 @@ const GridWhere: React.FC<P> = ({ s, inner = INNER }) => {
 
 const initials = (n: string) => n.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("");
 
-export const Who: React.FC<P> = ({ s, inner = INNER }) => {
+export const Who: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const items = (s.items ?? []).slice(0, 3) as { name: string; role?: string }[];
   const width = low(inner);
+  if (W > H) {
+    const gap = 24;
+    const colW = Math.floor((width - gap * Math.max(0, items.length - 1)) / Math.max(1, items.length));
+    const avatar = 96;
+    return (
+      <Frame s={s}>
+        <div style={{ display: "flex", gap, width }}>
+          {items.map((it, i) => {
+            const nameSize = fitSize([it.name], Math.max(96, colW - avatar - 16 - 56), 48, 26);
+            return (
+              <In key={i} delay={6 + i * 7} at={beat(s, `items.${i}`)} style={{ width: colW, flex: "none" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 16, padding: 20, width: colW, boxSizing: "border-box",
+                  background: PANEL, borderRadius: RADIUS, border: `2px solid ${i === 0 ? LINE_STRONG : LINE}` }}>
+                  <div style={{ position: "relative", width: avatar, height: avatar, borderRadius: avatar / 2, flex: "none",
+                    display: "flex", alignItems: "center", justifyContent: "center", fontFamily: FONT, fontWeight: 700,
+                    fontSize: 36, background: i === 0 ? INK : "transparent", color: i === 0 ? CANVAS : INK,
+                    border: i === 0 ? "none" : `3px solid ${LINE_STRONG}` }}>
+                    {initials(it.name)}
+                    {i === 0 && <span style={{ position: "absolute", right: 0, bottom: 4 }}><Dot size={24} /></span>}
+                  </div>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontFamily: FONT, fontWeight: 700, fontSize: nameSize, lineHeight: 1.2, color: INK,
+                      whiteSpace: "nowrap" }}>{marked(s, `items.${i}.name`, it.name, { px: nameSize })}</div>
+                    <div style={{ fontFamily: FONT, fontWeight: 400, fontSize: 28, lineHeight: 1.25, color: MUTED, marginTop: 4 }}>
+                      {marked(s, `items.${i}.role`, it.role)}
+                    </div>
+                  </div>
+                </div>
+              </In>
+            );
+          })}
+        </div>
+      </Frame>
+    );
+  }
   return (
     <Frame s={s}>
       <div style={{ display: "flex", flexDirection: "column", gap: 32 }}>
@@ -364,8 +486,8 @@ export const Who: React.FC<P> = ({ s, inner = INNER }) => {
 
 /** The size at which every point fits the scene: each point's lines are counted by measuring its words (greedy, as
  *  the browser wraps), and the size steps down until the three rows fit the room left under the head. */
-const pointsSize = (items: string[], text: number, room: number) => {
-  for (const size of [64, 58, 52, 48, 44]) {
+const pointsSize = (items: string[], text: number, room: number, wide: boolean) => {
+  for (const size of wide ? [44, 40, 36, 32, 28] : [64, 58, 52, 48, 44]) {
     const space = (measure(" ", 700) * size) / 100;
     const rows = items.map((t) => {
       let lines = 1, used = 0;
@@ -373,32 +495,36 @@ const pointsSize = (items: string[], text: number, room: number) => {
         const wd = (measure(w, 700) * size) / 100;
         if (used && used + space + wd > text) { lines += 1; used = wd; } else used += (used ? space : 0) + wd;
       }
-      return Math.max(120, lines * size * 1.2) + 64; // the number column is 120 high; 32 px padding top and bottom
+      // vertical: the number column is 120 high, 32 px padding top and bottom; horizontal is shorter
+      return Math.max(wide ? 64 : 120, lines * size * 1.2) + (wide ? 28 : 64);
     });
     if (rows.reduce((a, b) => a + b, 0) <= room) return size;
   }
-  return 44;
+  return wide ? 28 : 44;
 };
 
-export const Points: React.FC<P> = ({ s, inner = INNER }) => {
+export const Points: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const items = (s.items ?? []).slice(0, 3) as string[];
   const frame = useCurrentFrame();
   // each point comes in when it is said (tt_shorts/beats.py), else on the stagger; the newest is the active one
   const starts = items.map((_, i) => beat(s, `items.${i}`) ?? 6 + i * 10);
   const active = items.reduce((a, _, i) => (frame >= starts[i] ? i : a), 0);
-  // the room under the head: the scene band (1132) or a card's body (964), less the kicker and the headline
-  const room = (inner < INNER - 40 ? 964 : 1132) - (s.kicker ? 80 : 0) - (s.headline ? 100 : 0) - 40;
-  const size = pointsSize(items, low(inner) - 120 - 40 - 24 - 40, room);
+  const wide = W > H;
+  const bandH = SCENE_BOTTOM - SCENE_TOP;
+  // the room under the head: the scene band or a card's body (minus its paddings), less the kicker and the headline
+  const room = (inner < W - 2 * SIDE - 40 ? bandH - 48 - 120 : bandH)
+    - (s.kicker ? (wide ? 56 : 80) : 0) - (s.headline ? (wide ? 72 : 100) : 0) - (wide ? 24 : 40);
+  const size = pointsSize(items, low(inner) - (wide ? 64 : 120) - (wide ? 24 : 40) - 24 - (wide ? 24 : 40), room, wide);
   return (
     <Frame s={s}>
       {items.map((t, i) => (
         <In key={i} delay={6 + i * 10} at={beat(s, `items.${i}`)}>
-          <div style={{ display: "flex", alignItems: "center", gap: 40, padding: "32px 0", borderTop: `2px solid ${LINE}`,
-            width: low(inner) }}>
+          <div style={{ display: "flex", alignItems: "center", gap: wide ? 24 : 40, padding: wide ? "12px 0" : "32px 0",
+            borderTop: `2px solid ${LINE}`, width: low(inner) }}>
             {/* points have equal weight, so no numerals: the item's icon when its words name one, else a short rule */}
-            <div style={{ width: 120, height: 120, flex: "none", display: "flex", alignItems: "center" }}>
+            <div style={{ width: wide ? 64 : 120, height: wide ? 64 : 120, flex: "none", display: "flex", alignItems: "center" }}>
               {s.glyphs?.[i] ? (
-                <svg width={112} height={112} viewBox="0 0 112 112" fill="none" style={{ overflow: "visible" }}>
+                <svg width={wide ? 60 : 112} height={wide ? 60 : 112} viewBox="0 0 112 112" fill="none" style={{ overflow: "visible" }}>
                   <GlyphAt nodes={s.glyphs[i]!} x={4} y={4} size={104} px={6} color={i === active ? INK : MUTED}
                     id={`pt${i}`} progress={() => interpolate(frame - starts[i], [0, 18], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })} />
                 </svg>
@@ -417,17 +543,19 @@ export const Points: React.FC<P> = ({ s, inner = INNER }) => {
 
 export const Quote: React.FC<P> = ({ s }) => {
   const text = s.text ?? "";
-  const size = text.length > 90 ? 64 : text.length > 60 ? 72 : 84;
+  const wide = W > H;
+  const size = wide ? (text.length > 90 ? 40 : text.length > 60 ? 44 : 56)
+    : text.length > 90 ? 64 : text.length > 60 ? 72 : 84;
   const mark = useIn(0, 12, 180);
   return (
     <Frame s={s}>
-      <div data-probe-decor style={{ fontFamily: FONT, fontWeight: 700, fontSize: 320, lineHeight: 0.5, height: 120, color: LINE_STRONG,
-        transform: `scale(${mark})`, transformOrigin: "left bottom" }}>„</div>
+      <div data-probe-decor style={{ fontFamily: FONT, fontWeight: 700, fontSize: wide ? 112 : 320, lineHeight: wide ? 0.7 : 0.5,
+        height: wide ? 76 : 120, color: LINE_STRONG, transform: `scale(${mark})`, transformOrigin: "left bottom" }}>„</div>
       <In delay={6}>
         <div style={{ fontFamily: FONT, fontWeight: 600, fontSize: size, lineHeight: 1.3, color: INK }}>„{marked(s, "text", text, { px: size })}“</div>
       </In>
       <In delay={16}>
-        <div style={{ display: "flex", alignItems: "center", gap: 20, marginTop: 48, fontFamily: FONT, fontSize: 44 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 20, marginTop: wide ? 12 : 48, fontFamily: FONT, fontSize: wide ? 32 : 44 }}>
           <Dot size={22} />
           <span style={{ fontWeight: 700, color: INK }}>{s.by}</span>
           {s.via && <span style={{ fontWeight: 400, color: MUTED }}>· {s.via}</span>}
@@ -437,27 +565,29 @@ export const Quote: React.FC<P> = ({ s }) => {
   );
 };
 
-export const Sources: React.FC<P> = ({ s, inner = INNER }) => {
+export const Sources: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const { props } = useTheme();
   const names = props.sources.slice(0, 8);
   const width = low(inner);
+  const wide = W > H;
   return (
     <Frame s={s}>
-      <div style={{ display: "flex", alignItems: "flex-end", gap: 40 }}>
+      <div style={{ display: "flex", alignItems: "flex-end", gap: wide ? 24 : 40 }}>
         <In delay={2}>
-          <div style={{ fontFamily: FONT, fontWeight: 700, fontSize: 320, lineHeight: 0.92, color: INK }}>
+          <div style={{ fontFamily: FONT, fontWeight: 700, fontSize: wide ? 140 : 320, lineHeight: 0.92, color: INK }}>
             <CountUp to={props.sources.length} delay={2} frames={18} />
           </div>
         </In>
         <In delay={8}>
-          <div style={{ fontFamily: FONT, fontWeight: 700, fontSize: 64, lineHeight: 1.16, color: INK, paddingBottom: 24 }}>
+          <div style={{ fontFamily: FONT, fontWeight: 700, fontSize: wide ? 40 : 64, lineHeight: 1.16, color: INK,
+            paddingBottom: wide ? 12 : 24 }}>
             {props.brand.strings.covered_by[0]}<br /><span style={{ color: MUTED }}>{props.brand.strings.covered_by[1]}</span>
           </div>
         </In>
       </div>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 16, marginTop: 48, width }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 16, marginTop: wide ? 24 : 48, width }}>
         {names.map((n, i) => (
-          <In key={n} delay={12 + i * 3}><Chip size={40}>{n}</Chip></In>
+          <In key={n} delay={12 + i * 3}><Chip size={wide ? 30 : 40}>{n}</Chip></In>
         ))}
       </div>
     </Frame>
@@ -467,19 +597,41 @@ export const Sources: React.FC<P> = ({ s, inner = INNER }) => {
 export const End: React.FC<P> = () => {
   const { props } = useTheme();
   const qr = useIn(10, 16, 140);
+  if (W > H) {
+    const colW = Math.min(mid(), 720);
+    return (
+      <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", gap: 64 }}>
+        <div style={{ marginTop: 0, width: 260, height: 260, flex: "none", background: QR_LIGHT, padding: 12, borderRadius: RADIUS,
+          transform: `scale(${0.7 + 0.3 * qr})`, opacity: qr }} dangerouslySetInnerHTML={{ __html: props.qrSvg }} />
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", maxWidth: colW }}>
+          <In><Logo place="end" size={96} /></In>
+          <In delay={16}>
+            <div style={{ fontFamily: FONT, fontWeight: 700, fontSize: fitSize([props.url], colW, 36, 24), color: INK,
+              marginTop: 20, whiteSpace: "nowrap" }}>{props.url}</div>
+          </In>
+          <In delay={22}>
+            <div style={{ marginTop: 20, background: RED, color: ON_ACCENT, fontFamily: FONT, fontWeight: 700,
+              fontSize: fitSize([props.cta], colW - 96, 40, 24), padding: "14px 40px 18px", borderRadius: 999, whiteSpace: "nowrap" }}>
+              {props.cta}
+            </div>
+          </In>
+        </div>
+      </div>
+    );
+  }
   return (
     <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center" }}>
       <In><Logo place="end" size={176} /></In>
       <div style={{ marginTop: 40, width: 416, height: 416, background: QR_LIGHT, padding: 16, borderRadius: RADIUS,
         transform: `scale(${0.7 + 0.3 * qr})`, opacity: qr }} dangerouslySetInnerHTML={{ __html: props.qrSvg }} />
       <In delay={16}>
-        <div style={{ fontFamily: FONT, fontWeight: 700, fontSize: fitSize([props.url], MID, 44, 28), color: INK, marginTop: 32,
+        <div style={{ fontFamily: FONT, fontWeight: 700, fontSize: fitSize([props.url], mid(), 44, 28), color: INK, marginTop: 32,
           whiteSpace: "nowrap" }}>{props.url}</div>
       </In>
       <In delay={22}>
-        {/* the button sits below y=1100: it stays inside MID, left of the rail, however long the call is */}
+        {/* the button sits below y=1100: it stays inside mid(), left of the rail, however long the call is */}
         <div style={{ marginTop: 32, background: RED, color: ON_ACCENT, fontFamily: FONT, fontWeight: 700,
-          fontSize: fitSize([props.cta], MID - 96, 48, 32), padding: "20px 48px 26px", borderRadius: 999, whiteSpace: "nowrap" }}>
+          fontSize: fitSize([props.cta], mid() - 96, 48, 32), padding: "20px 48px 26px", borderRadius: 999, whiteSpace: "nowrap" }}>
           {props.cta}
         </div>
       </In>
@@ -488,7 +640,7 @@ export const End: React.FC<P> = () => {
 };
 
 export const SCENES: Record<string, React.FC<P>> = {
-  hook: Hook, stat: Stat, timeline: Timeline, where: Where, who: Who, points: Points, quote: Quote, sources: Sources, draw: Draw,
+  anchor: Anchor, hook: Hook, stat: Stat, timeline: Timeline, where: Where, who: Who, points: Points, quote: Quote, sources: Sources, draw: Draw,
   pair: Pair, steps: Steps, bars: Bars, trend: Trend, change: Change, sign: Sign, share: Share, rail: Rail, compare: Compare,
   link: Link, agree: Agree, chapter: Chapter, ranking: Ranking, versus: Versus, countdown: Countdown, calendar: Calendar, glossary: Glossary, checklist: Checklist, impact: Impact, route: Route, budget: Budget, plate: Plate, figures: Figures, state: State, end: End,
   kinetic: Kinetic, odometer: Odometer,

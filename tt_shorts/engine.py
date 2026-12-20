@@ -58,8 +58,8 @@ if __name__ == "__main__" and sys.argv[1:2] == ["plate"]:  # a plate answer need
 
 from tt_shorts import brand as packs
 from tt_shorts import plates
-from tt_shorts import (assets, captions, catalog, chapters, concept, directors, flash, formats, geo, icons, illustrator,
-                       ka_check, kaeasy, meta, motion_rules, news_check, programs, props, rubrics, scenarios, sfx, speech, store,
+from tt_shorts import (anchor, assets, captions, catalog, chapters, concept, directors, flash, formats, geo, icons, illustrator,
+                       ka_check, kaeasy, meta, motion_rules, news_check, profile as profile_mod, programs, props, rubrics, scenarios, sfx, speech, store,
                        styles, swipe, thread, variety, vignettes, voices)
 
 ROOT = speech.ROOT
@@ -223,6 +223,9 @@ def options(brand_name=None, section=None):
         "advanced": advanced,
         **advanced,
         "plates": plates.options(),
+        "anchor": _anchor_about(b),
+        "profiles": {n: profile_mod.get(n) for n in profile_mod.names()},
+        "aspects": list(profile_mod.names()),
     }
     if section is None:
         return full
@@ -241,6 +244,9 @@ def options(brand_name=None, section=None):
             "directors": list(directors.options().keys()),
             "rubrics": list(rubrics.options().keys()),
             "scenarios": scenarios.names(),
+            "aspects": list(profile_mod.names()),
+            "profiles": {n: {"W": profile_mod.get(n)["W"], "H": profile_mod.get(n)["H"]}
+                         for n in profile_mod.names()},
             "sections": sorted(list(full.keys()) + ["summary"]),
             "hint": "Pass section='<name>' or --section <name> to inspect any section in detail.",
         }
@@ -280,6 +286,21 @@ def _sources_about():
     return dict(sources.ABOUT)
 
 
+def _anchor_about(b):
+    """What `options` says of the cached studio anchor: the mode, news-anchor format, brand config and pack status."""
+    probs = anchor.pack_problems()
+    pack = anchor.load_pack()
+    return {"about": "a cached Bob studio presenter for the news format news-anchor: the brand's intro/outro phrases "
+                     "and a curated shot join the one narration and voice track; no Bob at render time. Absent/refused "
+                     "falls back to plain news with a warning",
+            "modes": list(formats.ANCHOR_MODES), "format": "news-anchor",
+            "brand": b.get("anchor") or None,
+            "pack": {"id": anchor.PACK_ID, "present": pack is not None,
+                     **({"manifest": {k: pack.get(k) for k in ("id", "shots", "anchors", "licence", "credit")}}
+                        if pack else {"problems": probs[:5]})},
+            "states": list(anchor.STATES), "aspects": list(profile_mod.names()), "fps": anchor.FPS}
+
+
 # ---------------------------------------------------------------- check
 
 
@@ -301,6 +322,8 @@ def structure_problems(story):
         if t not in SCENES:
             p.append(f"scene {i}: unknown type {t!r} (known: {', '.join(SCENES)})")
             continue
+        if s.get("code") is not None and not (t == "anchor" and s.get("code") == "anchor"):
+            p.append(f"scene {i} ({t}): \"code\" is code-owned: only an anchor scene carries code=\"anchor\"")
         if not s.get("at"):
             p.append(f"scene {i} ({t}): missing 'at' (the first narration words of the scene)")
         for field in SCENES[t][0]:
@@ -459,6 +482,11 @@ def shape_problems(s):
                 out.append(f"items[{k}]: budget value must be above zero")
             elif "share" in it and (not _number(it["share"]) or not (0 < it["share"] <= 100)):
                 out.append(f"items[{k}]: share must be a percent 1-100")
+    if t == "anchor" and not anchor.anchor_scene_ok(s):
+        if s.get("code") != "anchor":
+            out.append("a code-only anchor scene needs code \"anchor\" (the writer never writes it)")
+        else:
+            out.append("a code-only anchor scene carries only type, at and code: \"anchor\"")
     return out
 
 
@@ -480,8 +508,16 @@ def rail_problems(items):
     return out
 
 
-def check_story(story, sources=None):
-    """Every check a story passes before it is rendered: structure, news rules, Georgian rules, timing, captions."""
+def check_story(story, sources=None, fmt=None):
+    """Every check a story passes before it is rendered: structure, news rules, Georgian rules, timing, captions.
+    fmt: when its anchor is not off, the story is copied through anchor.apply first, so the injected narration and
+    code-only anchor scene get the same checks (the pack absent/refused falls back to plain news)."""
+    if fmt and fmt.get("anchor", "off") != "off":
+        try:
+            bn = brand_of(story) if isinstance(story, dict) else None
+        except Exception:  # noqa: BLE001 - the structure check names an unknown brand
+            bn = None
+        story = anchor.apply(story, fmt, brand_name=bn)
     p = structure_problems(story)
     if p:
         return p  # the rest needs a well-formed story
@@ -507,13 +543,17 @@ def check_story(story, sources=None):
     try:
         marks = speech.scene_frames(story, words)
         secs = marks[-1] / FPS
-        if not 18 <= secs <= 60:
-            p.append(f"timing: about {secs:.0f}s with an estimated voice; aim for 25-45s")
+        min_s = fmt["min_seconds"] if fmt else formats.DEFAULTS["min_seconds"]
+        max_s = fmt["max_seconds"] if fmt else formats.DEFAULTS["max_seconds"]
+        if not min_s <= secs <= max_s:
+            p.append(f"timing: about {secs:.0f}s with an estimated voice; aim for {min_s}-{max_s}s")
     except (ValueError, RuntimeError) as e:
         p.append(f"timing: {e}")
         return p
     font = packs.of(story)["_fonts"]["700"]
-    p += [f"captions: {x}" for x in captions.problems(captions.layout(words, "page", font=font), words, font)]
+    prof = profile_mod.from_format(fmt)
+    cap = captions.layout(words, "page", font=font, profile=prof)
+    p += [f"captions: {x}" for x in captions.problems(cap, words, font, profile=prof)]
     return p
 
 
@@ -531,6 +571,12 @@ def render_story(story_path, fmt, engine="gemini", out_path=None, director=None)
     if missing:
         return {"problems": missing}
     story = json.loads(pathlib.Path(story_path).read_text(encoding="utf-8"))
+    anchor_marker = {}
+    if fmt.get("anchor", "off") != "off":
+        try:
+            anchor_marker = anchor.apply(story, fmt, brand_name=brand_of(story)).get("anchor") or {}
+        except Exception:  # noqa: BLE001 - props applies again and reports its own warning
+            anchor_marker = {}
     did = director or story.get("director")
     req_style = getattr(fmt, "get", lambda k: None)("style") or story.get("style")
     if req_style:
@@ -555,12 +601,18 @@ def render_story(story_path, fmt, engine="gemini", out_path=None, director=None)
     motion = motion_rules.check(p)  # with the real voice's timings: unreadable text holds the video, like the probe
     secs = p["durationInFrames"] / FPS
     target = pathlib.Path(out_path) if out_path else store.render_path(
-        brand_of(story), story["id"], fmt["name"], p["variant"], fmt["captions"])
+        brand_of(story), story["id"], fmt["name"], p["variant"], fmt["captions"], aspect=fmt.get("aspect", "vertical"))
     props.render_video(work, p, target)
     variety.record(brand_of(story), story["id"], p["variant"], {**p["style"], "transition": p["transition"],
                                                                 "music": p["music"], "theme": p.get("theme"), "style": chosen_style["slug"]},
                    [x["type"] for x in p["scenes"]], p.get("novelty"))
+    if (p.get("anchor") or {}).get("enabled"):
+        variety.record_anchor(brand_of(story), story["id"], {
+            **p["anchor"], "intro_phrase": anchor_marker.get("intro_phrase"),
+            "outro_phrase": anchor_marker.get("outro_phrase")})
     result = {"file": str(target.resolve()), "seconds": round(secs, 1), "format": fmt["name"], "look": p["variant"],
+              "aspect": p.get("aspect", fmt.get("aspect", "vertical")), "profile": p.get("profile"),
+              "width": p.get("width", 1080), "height": p.get("height", 1920),
               "style": p["style"], "style_slug": chosen_style["slug"], "transition": p["transition"], "outro": p["outro"], "theme": p.get("theme"),
               "mode": (p.get("brand") or {}).get("mode"), "captions": fmt["captions"], "voice": fmt["voice"], "engine": engine, "music": p["music"],
               "brand": brand_of(story), "story": str(pathlib.Path(story_path).resolve()),
@@ -568,8 +620,12 @@ def render_story(story_path, fmt, engine="gemini", out_path=None, director=None)
               "probe": checked, "motion": {"holds": motion["holds"], "warnings": motion["warnings"]},
               "novelty": p.get("novelty"), "sfx": len(p.get("sfx") or []),
               "media": [s["media"]["what"] for s in p["scenes"] if s.get("media")]}
+    if p.get("anchor") is not None:
+        result["anchor"] = p["anchor"]
     # the novelty guard never holds a video: a plan it could not move far enough is a warning
-    result["warnings"] = [w for w in [(p.get("novelty") or {}).get("warning")] if w]
+    result["warnings"] = [w for w in [(p.get("novelty") or {}).get("warning"),
+                                       (p.get("anchor") or {}).get("warning")
+                                       if (p.get("anchor") or {}).get("enabled") is False else None] if w]
     problems = (list(checked["problems"]) if checked else []) + motion["holds"]
     if not fmt["min_seconds"] <= secs <= fmt["max_seconds"]:
         problems.append(f"length {secs:.1f}s is outside the format's {fmt['min_seconds']}-{fmt['max_seconds']}s")
@@ -605,7 +661,8 @@ def _probe_render(work, p):
 def probe_cmd(a):
     from tt_shorts import probe
     fmt = formats.get(a.format, captions=a.captions, transition=a.transition, voice=a.voice, platform=a.platform,
-                      theme=a.theme, beats=a.beats, chapters=a.chapters, style=getattr(a, "style", None))
+                      theme=a.theme, beats=a.beats, chapters=a.chapters, style=getattr(a, "style", None),
+                      aspect=getattr(a, "aspect", None))
     result = probe.story(a.story, fmt, a.look, a.engine, a.stills)
     return out(result, 1 if result["problems"] else 0)
 
@@ -671,7 +728,8 @@ def _format(a):
     return formats.get(name, look=a.look, captions=a.captions, transition=a.transition, outro=a.outro, voice=a.voice,
                        music=a.music, platform=a.platform, sfx=getattr(a, "sfx", None),
                        theme=getattr(a, "theme", None), beats=getattr(a, "beats", None),
-                       chapters=getattr(a, "chapters", None), style=getattr(a, "style", None))
+                       chapters=getattr(a, "chapters", None), style=getattr(a, "style", None),
+                       aspect=getattr(a, "aspect", None))
 
 
 def program_format(story_path):
@@ -779,8 +837,14 @@ def still(a):
         [s["from"] + s["duration"] // 2 for s in p["scenes"]]  # default: the middle of every scene
     target = pathlib.Path(a.out) if a.out else store.home() / "renders" / store.safe(brand_of(story)) / store.today() / "stills"
     files = props.render_stills(work, frames, target)
-    return out({"files": [str(f) for f in files], "frames": frames, "theme": p["theme"],
-                "warnings": packs.theme_problems(packs.of(story, p["theme"]))})
+    warnings = packs.theme_problems(packs.of(story, p["theme"])) + \
+        ([p["anchor"]["warning"]] if (p.get("anchor") or {}).get("enabled") is False and p["anchor"].get("warning") else [])
+    res = {"files": [str(f) for f in files], "frames": frames, "theme": p["theme"], "warnings": warnings,
+           "aspect": p.get("aspect", fmt.get("aspect", "vertical")), "profile": p.get("profile"),
+           "width": p.get("width", 1080), "height": p.get("height", 1920)}
+    if p.get("anchor") is not None:
+        res["anchor"] = p["anchor"]
+    return out(res)
 
 
 def _probe(path):
@@ -806,7 +870,10 @@ def _loudness(path):
 
 def qa_file(path, fmt):
     """Size, length window, loudness, a readable hook at frame 0 (swipe.opening_problems), flashing (flash.py) and a
-    contact sheet -> dict with "problems". Used by `qa` and the queue."""
+    contact sheet -> dict with "problems". Used by `qa` and the queue. Expected frame size, contact-sheet scaling,
+    opening band and flash grid come from the format's layout profile (vertical unchanged)."""
+    prof = profile_mod.from_format(fmt)
+    aspect = fmt.get("aspect", "vertical")
     path = pathlib.Path(path)
     if not path.exists():
         return {"problems": [f"no such file: {path}"]}
@@ -816,8 +883,8 @@ def qa_file(path, fmt):
     has_audio = any(s["codec_type"] == "audio" for s in info["streams"])
     loud = _loudness(path) if has_audio else {}
     problems = []
-    if (v.get("width"), v.get("height")) != (1080, 1920):
-        problems.append(f"size {v.get('width')}x{v.get('height')}, expected 1080x1920")
+    if (v.get("width"), v.get("height")) != (prof["W"], prof["H"]):
+        problems.append(f"size {v.get('width')}x{v.get('height')}, expected {prof['W']}x{prof['H']}")
     if not fmt["min_seconds"] <= secs <= fmt["max_seconds"]:
         problems.append(f"length {secs:.1f}s outside {fmt['min_seconds']}-{fmt['max_seconds']}s")
     probed = _sidecar(path).get("probe")  # render_story's layout probe of this video, when it made it
@@ -828,16 +895,18 @@ def qa_file(path, fmt):
     elif not -19 <= loud.get("I", -99) <= -13:
         problems.append(f"loudness {loud.get('I')} LUFS, expected -19..-13 (voice -16, music under it)")
     light = _sidecar(path).get("mode") == "light"  # a light theme's ink is the dark pixels (render_story's mode)
-    ink = swipe.opening_ink(path, light)  # the first frame decides the swipe: the hook must be on screen there
-    problems += swipe.opening_problems(path, ink)
-    flashing = flash.measure(path)  # safety, whichever engine drew it (ITU BT.1702)
+    ink = swipe.opening_ink(path, light, prof)  # the first frame decides the swipe: the hook must be on screen there
+    problems += swipe.opening_problems(path, ink, light, prof)
+    flashing = flash.measure(path, profile=prof)  # safety, whichever engine drew it (ITU BT.1702)
     problems += flash.problems(flashing)
     sheet = path.with_suffix(".sheet.jpg")
     n = 8
+    sw, sh = max(1, prof["W"] // 4), max(1, prof["H"] // 4)  # vertical 270x480 unchanged; horizontal 480x270
     subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(path), "-vf",
-                    f"fps={n / max(secs, 1):.4f},scale=270:480,tile={n}x1", "-frames:v", "1", "-q:v", "4", str(sheet)],
+                    f"fps={n / max(secs, 1):.4f},scale={sw}:{sh},tile={n}x1", "-frames:v", "1", "-q:v", "4", str(sheet)],
                    check=False)
     return {"file": str(path.resolve()), "seconds": round(secs, 1), "size": [v.get("width"), v.get("height")],
+            "aspect": aspect, "profile": prof,
             "loudness": loud, "opening_ink": None if ink is None else round(ink, 3),
             "sheet": str(sheet.resolve()) if sheet.exists() else None,
             "probe": {k: probed.get(k) for k in ("problems", "frames", "texts")} if probed else None,
@@ -853,7 +922,7 @@ def _sidecar(path):
 
 
 def qa(a):
-    result = qa_file(a.video, formats.get(a.format))
+    result = qa_file(a.video, formats.get(a.format, aspect=getattr(a, "aspect", None)))
     return out(result, 1 if result["problems"] else 0)
 
 
@@ -867,7 +936,7 @@ def package_cmd(a):
 
 
 def write_story(source, ref, brand=packs.DEFAULT, out_path=None, program=None, director=None, rubric=None, style=None,
-                scenario=None):
+                scenario=None, format_name=None, length=None):
     """A source reference -> a written, checked story file (+ its sources beside it). Used by `write` and the queue.
     program: news (default: the news-cluster writer, as before programs) or another program (programs.py), which
     writes from its brief, under its scenes and rule tier. Every failed writer pass is remembered (failures.py).
@@ -886,6 +955,12 @@ def write_story(source, ref, brand=packs.DEFAULT, out_path=None, program=None, d
             raise ValueError(f"rubric {r['id']} is a {r['program']} rubric, not {program}")
         program = r["program"]
     prog = programs.get(program)
+    fmt_name = format_name or (r["format"] if r else prog["format"])
+    fmt = formats.get(fmt_name)
+    try:
+        target_seconds = scenarios.parse_length(length) if length not in (None, "") else None
+    except scenarios.ScenarioError:
+        target_seconds = None
     if scenario and scenarios.refusal(prog["name"]):  # before any fetch or model call
         raise ValueError(scenarios.refusal(prog["name"]))
     source = source or prog["sources"][0]
@@ -955,16 +1030,32 @@ def write_story(source, ref, brand=packs.DEFAULT, out_path=None, program=None, d
         plain = more
         more = lambda s: plain(s) + [x for x in scenarios.check_plan_beats(  # noqa: E731
             {**s, "program": prog["name"]}, chosen_sc)]
+    def fmt_length(s):
+        """The format's length window inside the writer's repair loop, so long scripts come back to the model."""
+        from tt_shorts import speech
+        w = speech.estimate_words(s.get("narration", ""))
+        try:
+            secs = speech.scene_frames(s, w)[-1] / speech.FPS
+        except (ValueError, RuntimeError, IndexError):
+            return []
+        if fmt["min_seconds"] <= secs <= fmt["max_seconds"]:
+            return []
+        side = "shorten" if secs > fmt["max_seconds"] else "lengthen"
+        return [f"timing: about {secs:.0f}s, format {fmt['name']} wants {fmt['min_seconds']}-"
+                f"{fmt['max_seconds']}s: {side} the narration (~0.75 s per word)"]
     try:  # failure memory: the writer reads the brand's recent mistakes; every failed pass is remembered
         if prog["name"] == programs.DEFAULT:
             story = writer.write(data["cluster"], data["articles"], avoid=variety.recent_sequences(brand),
                                  mistakes=failures.prompt_block(brand), on_problems=remember, director=chosen,
                                  facts=found, extra=extra, extra_types=extra_types,
-                                 run_checks=(lambda s, a, c: writer._checks(s, a, c) + more(s) +
-                                             directors.story_problems({**s, "director": did}, found)))
+                                 run_checks=(lambda s, a, c: writer._checks(s, a, c) + more(s) + fmt_length(s) +
+                                             directors.story_problems({**s, "director": did}, found)),
+                                 format_name=fmt_name, target_seconds=target_seconds)
         else:
             story = programs.write(prog, data, brand, avoid=variety.recent_sequences(brand), on_problems=remember,
-                                   director=chosen, facts=found, rubric=r, extra=extra, more_checks=more)
+                                   director=chosen, facts=found, rubric=r, extra=extra,
+                                   more_checks=lambda s: fmt_length(s) + (more(s) if more else []),
+                                   target_seconds=target_seconds)
     except writer.ChecksFailed as e:
         failures.record(brand, "write", e.problems)
         raise
@@ -1000,7 +1091,7 @@ def write_story(source, ref, brand=packs.DEFAULT, out_path=None, program=None, d
     media = _resolve_media(target)  # the show hints -> licensed pictures, before the voice (assets.py)
     if media and media.get("changed"):
         story = json.loads(target.read_text(encoding="utf-8"))
-    problems = check_story(story, texts)
+    problems = check_story(story, texts, fmt=fmt)
     failures.record(brand, "check", problems)
     store.log("written", story=str(target), problems=problems)
     if idea and idea["concept"] and not problems:
@@ -1081,7 +1172,8 @@ def write(a):
     if ref is None:
         return out({"problems": ["give --ref (or --cluster for tbilisi-today)"]}, 2)
     result = write_story(a.source, ref, a.brand, a.out, a.program, a.director, a.rubric, style=getattr(a, "style", None),
-                          scenario=getattr(a, "scenario", None))
+                          scenario=getattr(a, "scenario", None), format_name=getattr(a, "format", None),
+                          length=getattr(a, "length", None))
     return out(result, 1 if result["problems"] else 0)
 
 
@@ -1171,7 +1263,8 @@ def queue_cmd(a):
     from tt_shorts import queue
     if a.action == "add":
         overrides = {k: getattr(a, k) for k in ("look", "captions", "transition", "outro", "voice", "music", "platform",
-                                                 "beats", "chapters", "director", "rubric", "part", "theme", "renderer", "style") if getattr(a, k)}
+                                                 "beats", "chapters", "director", "rubric", "part", "theme", "renderer",
+                                                 "style", "aspect") if getattr(a, k)}
         job, created = queue.add(a.brand, a.source if not a.story else None, a.ref, a.format, overrides, a.story,
                                  a.priority, program=a.program)
         return out({"job": job, "created": created})
@@ -1269,6 +1362,7 @@ def doctor(_a):
                         if os.environ.get("VEASY_PROBE", "1") != "0" else "OFF (VEASY_PROBE=0): renders are not probed",
         "golden stills": f"{len(list((ROOT / 'tests' / 'golden').glob('*.json')))} in tests/golden; run "
                          "'engine selftest' before merging a visual change",
+        "anchor pack": _anchor_doctor(),
     }
     bad_packs = []
     for n in packs.names():
@@ -1293,6 +1387,14 @@ def doctor(_a):
     if not checks["music loops"]:
         blocking.append("music loops (run tools/compose_music.py)")
     return out({"checks": checks, "problems": blocking}, 1 if blocking else 0)
+
+
+def _anchor_doctor():
+    pack = anchor.load_pack()
+    if pack:
+        return f"present: {pack.get('id')} ({len(pack.get('shots') or [])} shots, licence {pack.get('licence')})"
+    probs = anchor.pack_problems()
+    return "absent" + (f" ({'; '.join(probs[:3])})" if probs else "")
 
 
 def brand_cmd(a):
@@ -1329,7 +1431,7 @@ def steer_cmd(a):
     from tt_shorts import steer as st
     res = st.steer(a.story, scene=a.scene, set_kv=a.set, tighter=a.tighter, breathe=a.breathe, land=a.land,
                    dry=a.dry, out_path=a.out, engine=a.engine, format_name=a.format, look=a.look,
-                   director=a.director, sources=a.sources)
+                   director=a.director, sources=a.sources, aspect=getattr(a, "aspect", None))
     return out(res, 1 if res.get("problems") else 0)
 
 
@@ -1368,6 +1470,7 @@ def main(argv=None):
     c = sub.add_parser("check")
     c.add_argument("story")
     c.add_argument("--sources", help="JSON list of the member articles' texts (enables the news rules N2/N3)")
+    c.add_argument("--format", help="a format (news-anchor: checks the story with the studio anchor applied)")
     for name in ("render", "still"):
         r = sub.add_parser(name)
         r.add_argument("story")
@@ -1376,6 +1479,7 @@ def main(argv=None):
         r.add_argument("--captions", choices=formats.CAPTIONS)
         r.add_argument("--transition", choices=formats.TRANSITIONS, help="the cut between scenes (auto: the look's own)")
         r.add_argument("--outro", choices=formats.OUTROS, help="card (end card), overlay (a QR/link/CTA chip) or loop")
+        r.add_argument("--aspect", choices=profile_mod.names(), help="layout profile (default: the format's, vertical)")
         _beat_args(r)
         r.add_argument("--voice", help="family or a preset (see options)")
         r.add_argument("--music", help="family, off or a family name")
@@ -1393,6 +1497,7 @@ def main(argv=None):
     q = sub.add_parser("qa")
     q.add_argument("video")
     q.add_argument("--format", default="news")
+    q.add_argument("--aspect", choices=profile_mod.names(), help="layout profile (default: the format's, vertical)")
     pk = sub.add_parser("package")
     pk.add_argument("render", help="the render's .json manifest (or its .mp4)")
     pk.add_argument("--only", help="comma-separated: srt,vtt,cover,carousel,teaser,texts,telegram (default all)")
@@ -1423,6 +1528,8 @@ def main(argv=None):
     w.add_argument("--director", help="force a director (default: the least used eligible one, variety.direct)")
     w.add_argument("--rubric", help="a rubric (see options: rubrics): number, changes, continues, agree, digest")
     w.add_argument("--scenario", help="a scenario (see options: scenarios) or auto: the plot the beats follow")
+    w.add_argument("--format", help="a format whose length window the writer aims inside (default: the program's)")
+    w.add_argument("--length", help="aim for seconds (60, 90s), or short|standard|long")
     w.add_argument("--out")
     sn = sub.add_parser("scenario", help="the plots (scenarios.py): list | fit <story> | stamp <story> --scenario <id> | "
                                          "board <id> | check <story>")
@@ -1448,6 +1555,7 @@ def main(argv=None):
     pr.add_argument("--style", help="a named film style")
     pr.add_argument("--look", default="auto", help="auto (the story's own), all, or a comma-separated list")
     pr.add_argument("--format", default="news")
+    pr.add_argument("--aspect", choices=profile_mod.names(), help="layout profile (default: the format's, vertical)")
     pr.add_argument("--captions", choices=formats.CAPTIONS)
     pr.add_argument("--transition", choices=formats.TRANSITIONS)
     _beat_args(pr)
@@ -1460,6 +1568,7 @@ def main(argv=None):
     pl = sub.add_parser("plan")
     pl.add_argument("story")
     pl.add_argument("--format", help="a format (default: the story's program's, news for news)")
+    pl.add_argument("--aspect", choices=profile_mod.names(), help="layout profile (default: the format's, vertical)")
     pl.add_argument("--style", help="a named film style")
     pl.add_argument("--look", choices=formats.LOOKS)
     pl.add_argument("--captions", choices=formats.CAPTIONS)
@@ -1510,7 +1619,7 @@ def main(argv=None):
     qp.add_argument("--story", help="an already written story file (skips writing)")
     qp.add_argument("--format", help="default: the program's format (news: news)")
     for k in ("look", "captions", "transition", "outro", "voice", "music", "platform", "beats", "chapters", "director",
-              "rubric", "theme", "style"):
+              "rubric", "theme", "style", "aspect"):
         qp.add_argument(f"--{k}")
     qp.add_argument("--part", type=int, help="add: a continues job's part (ops/daily.py sets it from the stored state)")
     qp.add_argument("--priority", type=int, default=0)
@@ -1608,6 +1717,7 @@ def main(argv=None):
     sr.add_argument("--out", help="output .mp4 (default: the film's own)")
     sr.add_argument("--engine", default="silent", choices=["gemini", "edge", "silent"], help="voice engine (default silent preview)")
     sr.add_argument("--format")
+    sr.add_argument("--aspect", choices=profile_mod.names(), help="layout profile (default: the film's, vertical)")
     sr.add_argument("--look", choices=formats.LOOKS)
     sr.add_argument("--director")
     rmp = sub.add_parser("room", help="write <render>.room.html: every scene, its words, timing, cost and a steer command")
@@ -1650,9 +1760,22 @@ def main(argv=None):
                 if str(story.get("id")) not in sources:
                     return out({"problems": [f"{a.sources} has no articles for story {story.get('id')}"]}, 2)
                 sources = sources[str(story["id"])]
-            problems = check_story(story, sources) + _kaeasy_required()
+            fmt = formats.get(a.format) if getattr(a, "format", None) else None
+            try:
+                bn = brand_of(story)
+            except Exception:  # noqa: BLE001
+                bn = None
+            checked_story = anchor.apply(story, fmt, brand_name=bn) \
+                if fmt and fmt.get("anchor") != "off" else story
+            problems = check_story(checked_story, sources, fmt=fmt) + _kaeasy_required()
+            ainfo = checked_story.get("anchor") or {}
+            warn = ka_check.warnings(checked_story)
+            if fmt and fmt.get("anchor") != "off" and not ainfo.get("applied") and ainfo.get("warning"):
+                warn.append("anchor: " + ainfo["warning"])
             result = {"story": a.story, "news_rules": bool(sources), "kaeasy": kaeasy.version(),
-                      "problems": problems, "warnings": ka_check.warnings(story)}
+                      "problems": problems, "warnings": warn}
+            if fmt and fmt.get("anchor") != "off":
+                result["anchor"] = ainfo
             if "program" in story:
                 result.update(program=programs.name_of(story), rules=_rules_of(story))
             return out(result, 1 if problems else 0)

@@ -5,6 +5,7 @@
 import React, { useMemo } from "react";
 import { AbsoluteFill, Sequence, useCurrentFrame } from "remotion";
 import { applyBrand, FONT, INK, LINE, MUTED, PANEL, RADIUS, SIDE, W } from "./brand";
+import { applyProfile } from "./profile";
 import { Background } from "./NewsShort";
 import { SCENES } from "./scenes";
 import type { Scene, ShortProps } from "./types";
@@ -115,6 +116,7 @@ const Body: React.FC<{ s: SlideScene; i: number }> = ({ s, i }) => {
 };
 
 export const Slide: React.FC<SlideProps> = (props) => {
+  applyProfile("vertical"); // the 4:5 carousel has its own vertical layout; never inherit a horizontal video's profile
   applyBrand(props.brand); // before anything below reads a color
   const theme = useMemo(() => ({ v: props.variant, props }), [props]);
   const frame = useCurrentFrame();

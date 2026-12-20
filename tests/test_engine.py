@@ -76,8 +76,11 @@ class Formats(unittest.TestCase):
 class Options(unittest.TestCase):
     def test_options_describe_every_choice(self):
         o = engine.options()
-        for key in ("looks", "captions", "voices", "music", "formats", "scenes", "categories", "styles"):
+        for key in ("looks", "captions", "voices", "music", "formats", "scenes", "categories", "styles", "anchor"):
             self.assertIn(key, o)
+        self.assertIn("news-anchor", o["formats"])
+        for key in ("modes", "brand", "pack"):
+            self.assertIn(key, o["anchor"])
         self.assertIn("known", o["styles"])
         self.assertIn("swiss-motion", o["styles"]["known"])
         self.assertEqual(set(o["categories"]), set(brand.load("tbilisi-today")["categories"]))

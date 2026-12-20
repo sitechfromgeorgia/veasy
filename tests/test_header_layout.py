@@ -14,30 +14,32 @@ class TestHeaderLayout(unittest.TestCase):
         """Header wraps logo and right meta in one flex row with safe logo and meta widths."""
         src = (ROOT / "remotion" / "src" / "NewsShort.tsx").read_text(encoding="utf-8")
 
-        # Container row at top: 80 with space-between and gap: 24
-        self.assertIn('position: "absolute", left: SIDE, right: SIDE, top: 80', src)
-        self.assertIn('display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 24', src)
+        # Container row at the profile's header top (vertical 80, horizontal 48) with space-between and gap: 24
+        self.assertIn('const top = wide ? 48 : 80;', src)
+        self.assertIn('position: "absolute", left: SIDE, right: SIDE, top, display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 24', src)
 
-        # Left logo child
-        self.assertIn('<div data-probe="header" style={{ height: 88, display: "flex", alignItems: "center", flexShrink: 0 }}>', src)
-        self.assertIn('<Logo place="header" size={88} />', src)
+        # Left logo child (vertical 88, horizontal 64)
+        self.assertIn('const logoSize = wide ? 64 : 88;', src)
+        self.assertIn('<div data-probe="header" style={{ height: logoSize, display: "flex", alignItems: "center", flexShrink: 0 }}>', src)
+        self.assertIn('<Logo place="header" size={logoSize} />', src)
 
         # Safe logo width calculation
-        self.assertIn('const logoW = props.brand.logo === "svg" ? 360 : 88 + 24 + measure(props.brand.wordmark.text, 700) * 0.44;', src)
+        self.assertIn('const logoW = props.brand.logo === "svg" ? (wide ? 260 : 360) : logoSize + 24 + measure(props.brand.wordmark.text, 700) * (logoSize / 200);', src)
         self.assertIn('const maxMetaW = Math.max(240, W - 2 * SIDE - logoW - 24);', src)
 
         # Right meta line calculation (compact fallback when full Georgian meta exceeds maxMetaW)
         self.assertIn('const fullMeta = `${props.date.weekday} · ${props.date.time} · ${props.category}`;', src)
         self.assertIn('const compactMeta = `${props.date.time} · ${props.category}`;', src)
-        self.assertIn('const metaLine = measure(fullMeta, 400) * 0.30 <= maxMetaW ? fullMeta : compactMeta;', src)
+        self.assertIn('const metaLine = measure(fullMeta, 400) * (metaSize / 100) <= maxMetaW ? fullMeta : compactMeta;', src)
 
         # Second child with maxMetaW and text truncation safeguards
         self.assertIn('<div data-probe="header" style={{ flex: "1 1 auto", minWidth: 0, maxWidth: maxMetaW, textAlign: "right", fontFamily: FONT }}>', src)
         self.assertIn('whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis"', src)
 
-        # Progress and chapter bar untouched below Header
-        self.assertIn('top: 204', src)
-        self.assertIn('top: 188', src)
+        # Progress and chapter bar stay below the header block on the profile (vertical ruleY 204, chapter 188)
+        self.assertIn('const ruleY = SCENE_TOP - 44;', src)
+        self.assertIn('top: ruleY, height: 4', src)
+        self.assertIn('top: ruleY - 16', src)
 
     def _probe_story_variant(self, theme: str, category: str = "ai", date_iso: str = "2026-10-22T00:00:00Z"):
         """Run layout probe on sitech-cybercartel with specified category, date, and theme."""

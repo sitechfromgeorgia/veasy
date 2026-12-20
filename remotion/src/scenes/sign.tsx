@@ -2,14 +2,12 @@
 // and the isotype count of a stat. Ink and lines only; the accent is the dot that lands when the motion is done.
 import React, { useId } from "react";
 import { Easing, interpolate, useCurrentFrame } from "remotion";
-import { CANVAS, FONT, INK, LINE_STRONG, MUTED, PANEL, RAIL_X, RED, SIDE, W } from "../brand";
+import { CANVAS, FONT, H, HAS_RAIL, INK, LINE_STRONG, MUTED, PANEL, RAIL_X, RED, SIDE, W } from "../brand";
 import { GlyphAt, svgId } from "../icons";
 import { marked } from "../marker";
 import type { IconNode, IconMotion, Scene, Verb } from "../types";
 import { Frame, In, useTheme } from "../ui";
 
-const INNER = W - 2 * SIDE; // 952
-const LOW = RAIL_X - SIDE; // the stage stays left of the like/share rail
 const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 const easeOut = Easing.out(Easing.cubic);
 
@@ -17,7 +15,11 @@ type P = { s: Scene; inner?: number };
 
 /** The width that keeps text left of the like/share rail (x=940): inside a card the content starts 32 px further
  *  right (SIDE - 16 + the card's 48 padding = 96, not SIDE = 64), so it is 32 px narrower there. */
-export const railWidth = (inner: number) => Math.min(inner, LOW) - (inner < INNER - 40 ? 32 : 0);
+export const railWidth = (inner: number) => {
+  const full = W - 2 * SIDE;
+  const limit = HAS_RAIL && RAIL_X !== null ? RAIL_X - SIDE : full; // the stage stays left of the like/share rail, or full width
+  return Math.min(inner, limit) - (inner < full - 40 ? 32 : 0);
+};
 
 /** The red dot ("now"), pulsing like the other scenes' dots. */
 const NowDot: React.FC<{ x: number; y: number; r: number; on: boolean }> = ({ x, y, r, on }) => {
@@ -41,7 +43,7 @@ const Arrow: React.FC<{ x1: number; y1: number; x2: number; y2: number; t: numbe
 };
 
 /** One icon, then what happens to it: rises, falls, stops, opens, closes, moves, splits, joins. */
-export const Sign: React.FC<P> = ({ s, inner = INNER }) => {
+export const Sign: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const frame = useCurrentFrame();
   const { v } = useTheme();
   const id = svgId(useId());
@@ -51,9 +53,10 @@ export const Sign: React.FC<P> = ({ s, inner = INNER }) => {
   const motion: IconMotion = s.motion ?? "draw";
   const morphNodes = s.morphGlyph;
   const width = railWidth(inner);
-  const tight = inner < INNER - 40; // inside a card there is less height
-  const H_ = tight ? 500 : 580;
-  const size = tight ? 320 : 380;
+  const tight = inner < W - 2 * SIDE - 40; // inside a card there is less height
+  const wide = W > H;
+  const H_ = wide ? 260 : tight ? 500 : 580;
+  const size = wide ? 220 : tight ? 320 : 380;
   const px = size * 0.046; // the icon's stroke in pixels
   // timing in frames: the shapes draw one after another, then the verb plays; all inside the first ~65% of the scene
   const step = Math.min(6, 24 / Math.max(1, nodes.length));
@@ -163,8 +166,8 @@ export const Sign: React.FC<P> = ({ s, inner = INNER }) => {
       </svg>
       {s.label && (
         <In delay={Math.round(vFrom * k)}>
-          <div style={{ fontFamily: FONT, fontWeight: 700, fontSize: (tight ? 52 : 60) - (s.label.length > 44 ? 8 : 0),
-            lineHeight: 1.2, color: INK, marginTop: tight ? 16 : 24, maxWidth: width }}>{marked(s, "label", s.label, { px: 56 })}</div>
+          <div style={{ fontFamily: FONT, fontWeight: 700, fontSize: (wide ? 36 : tight ? 52 : 60) - (s.label.length > 44 ? 8 : 0),
+            lineHeight: 1.2, color: INK, marginTop: wide ? 12 : tight ? 16 : 24, maxWidth: width }}>{marked(s, "label", s.label, { px: wide ? 36 : 56 })}</div>
         </In>
       )}
     </Frame>

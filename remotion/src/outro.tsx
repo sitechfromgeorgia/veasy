@@ -1,6 +1,6 @@
 import React from "react";
 import { Freeze, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
-import { FONT, H, INK, LINE, ON_ACCENT, PANEL, QR_LIGHT, RADIUS, RAIL_X, RED, SCENE_BOTTOM, SCENE_TOP, SIDE, W } from "./brand";
+import { FONT, H, HAS_RAIL, INK, LINE, ON_ACCENT, PANEL, QR_LIGHT, RADIUS, RAIL_X, RED, SCENE_BOTTOM, SCENE_TOP, SIDE, W } from "./brand";
 import type { ShortProps } from "./types";
 import { fitSize, flowOf, Opening, useTheme } from "./ui";
 
@@ -14,9 +14,6 @@ import { fitSize, flowOf, Opening, useTheme } from "./ui";
 export const LOOP = 15; // frames: swipe.LOOP_SECONDS at 30 fps
 const CHIP_H = 184;
 const CHIP_PAD = 16;
-const CHIP_BOTTOM = SCENE_BOTTOM - 16; // story text ends at SCENE_BOTTOM; the caption box starts just below it
-const CHIP_TOP = CHIP_BOTTOM - CHIP_H;
-const ROOM = (CHIP_TOP - 24 - SCENE_TOP) / (SCENE_BOTTOM - SCENE_TOP); // the last scene's scale under the chip
 
 const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 
@@ -38,9 +35,11 @@ export const SwipeSlot: React.FC<{ i: number; children: React.ReactNode }> = ({ 
   const { fps } = useVideoConfig();
   const last = i === props.scenes.length - 1;
   const t = last ? Math.min(1, chipIn(props, props.scenes[i].from + frame, fps)) : 0;
+  const chipTop = SCENE_BOTTOM - 16 - CHIP_H;
+  const room = (chipTop - 24 - SCENE_TOP) / Math.max(1, SCENE_BOTTOM - SCENE_TOP);
   return (
     <Opening.Provider value={i === 0}>
-      <div style={{ position: "absolute", inset: 0, transform: t > 0 ? `scale(${1 - (1 - ROOM) * t})` : undefined,
+      <div style={{ position: "absolute", inset: 0, transform: t > 0 ? `scale(${1 - (1 - room) * t})` : undefined,
         transformOrigin: `${v === "cards" ? SIDE - 16 : SIDE}px ${SCENE_TOP}px` }}>{children}</div>
     </Opening.Provider>
   );
@@ -55,15 +54,18 @@ export const OutroChip: React.FC = () => {
   const t = chipIn(props, frame, fps);
   if (t <= 0) return null;
   const left = v === "cards" ? SIDE - 16 : SIDE; // in line with the look's scene edge
-  // cards: as wide as the card above it once it has made room; the other looks: up to the like/share rail
-  const width = v === "cards" ? Math.round((W - 2 * left) * ROOM) : RAIL_X - left;
+  const top = SCENE_BOTTOM - 16 - CHIP_H; // story text ends at SCENE_BOTTOM; the chip sits above it
+  const room = (top - 24 - SCENE_TOP) / Math.max(1, SCENE_BOTTOM - SCENE_TOP);
+  // cards: as wide as the card above it once it has made room; the other looks: up to the like/share rail (full width when none)
+  const width = v === "cards" ? Math.round((W - 2 * left) * room)
+    : HAS_RAIL && RAIL_X !== null ? RAIL_X - left : W - 2 * left;
   const qr = CHIP_H - 2 * CHIP_PAD - 4; // the border is 2px on each side
   const text = width - 2 * CHIP_PAD - 4 - qr - 32;
   const urlSize = fitSize([props.url], text, 40, 24);
   const ctaSize = fitSize([props.cta], text - 64, 36, 24);
   const [fx, fy] = flowOf(props.style, [1, 0]);
   return (
-    <div style={{ position: "absolute", left, top: CHIP_TOP, width, height: CHIP_H, boxSizing: "border-box", padding: CHIP_PAD,
+    <div style={{ position: "absolute", left, top, width, height: CHIP_H, boxSizing: "border-box", padding: CHIP_PAD,
       display: "flex", alignItems: "center", gap: 32, background: PANEL, border: `2px solid ${LINE}`, borderRadius: RADIUS,
       transform: `translate(${(1 - t) * -fx * (left + width + 40)}px, ${(1 - t) * -fy * 260}px)` }}>
       {/* a QR needs its light quiet zone, as on the end card (the QR's own ground: white, or a light theme's canvas) */}

@@ -99,6 +99,30 @@
       "#საქართველო"
     ]
   },
+  "anchor": {
+    "label": "სტუდიოს წამყვანი",
+    "illustrative": true,
+    "anchors": {
+      "a": {
+        "voice": "anchor"
+      },
+      "b": {
+        "voice": "clear"
+      }
+    },
+    "shots": [
+      "a_monitor_push",
+      "a_desk_pan",
+      "b_monitor_pan",
+      "b_desk_static"
+    ],
+    "intro": [
+      "მოგესალმებით. გადავიდეთ მთავარ ამბავზე."
+    ],
+    "outro": [
+      "გმადლობთ ყურადღებისთვის. დეტალები ვებგვერდზეა."
+    ]
+  },
   "ctas": [
     "გამოიწერე არხი",
     "მოიწონე და გააზიარე",

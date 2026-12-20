@@ -99,9 +99,13 @@ create index if not exists variety_brand on variety(brand, ts);
 create table if not exists concepts(
   ts text, brand text, story text, family text, object text, device text, rung integer, idea text);
 create index if not exists concepts_brand on concepts(brand, ts);
-create table if not exists plate_use(ts text, brand text, story text, scene integer, hash text, layout text);
-create index if not exists plate_use_brand on plate_use(brand, ts);
-"""
+ create table if not exists plate_use(ts text, brand text, story text, scene integer, hash text, layout text);
+ create index if not exists plate_use_brand on plate_use(brand, ts);
+ create table if not exists anchor_use(
+  ts text, brand text, story text, pack text, shot text, anchor text, studio text, camera text, aspect text,
+  voice text, intro_phrase text, outro_phrase text);
+ create index if not exists anchor_use_brand on anchor_use(brand, ts);
+ """
 MIGRATIONS = {  # columns added since the table was first made; an older veasy.db gets them on first use
     "director": "alter table variety add column director text",  # directors.py, before writing
     "novelty": "alter table variety add column novelty real",  # the guard: distance to the nearest recent video
@@ -450,6 +454,71 @@ def record(brand, story, look, style, scenes, novelty=None):
                      nov.get("rerolls"), style.get("template"), style.get("theme"), film_style))
 
 
+def _anchor_rows(brand, n=RECENT * 3):
+    with _db() as con:
+        return [dict(r) for r in con.execute(
+            "select * from anchor_use where brand=? order by ts desc, rowid desc limit ?", (brand, n))]
+
+
+def _anchor_tie(pool, story):
+    return pool[zlib.crc32(f"{story}|anchor".encode()) % len(pool)]
+
+
+def _anchor_least(options, used, story):
+    counts = {o: used.count(o) for o in options}
+    low = min(counts.values())
+    return _anchor_tie([o for o in options if counts[o] == low], story)
+
+
+def pick_anchor_shot(brand, story, shots, aspect="vertical", allowed=None):
+    """The anchor shot for one story and aspect: filter by aspect and the brand's allowed ids; the story keeps its
+    earlier valid shot, else the least-used anchor (ties by crc32(story|anchor)), then the least-used shot of that
+    anchor. Reads only (record_anchor remembers it after a render). None when no shot fits."""
+    pool = [s for s in (shots or []) if isinstance(s, dict) and s.get("id") and s.get("aspect") == aspect
+            and (allowed is None or s["id"] in allowed)]
+    if not pool:
+        return None
+    past = _anchor_rows(brand)
+    same = next((r["shot"] for r in past if r["story"] == str(story) and r["shot"] in {s["id"] for s in pool}), None)
+    if same:
+        return same
+    anchors = list(dict.fromkeys(s["anchor"] for s in pool if s.get("anchor") is not None))
+    anchor_used = [r.get("anchor") for r in past]
+    chosen_anchor = _anchor_least(anchors, anchor_used, story)
+    ids = [s["id"] for s in pool if s.get("anchor") == chosen_anchor]
+    shot_used = [r.get("shot") for r in past]
+    return _anchor_least(ids, shot_used, story)
+
+
+def pick_anchor_phrase(brand, story, phrases, kind="intro"):
+    """One phrase variant from a brand's intro/outro list: the story's earlier one if still valid, else the least
+    used lately for the brand (ties by crc32(story|anchor)). A single phrase is returned as is."""
+    pool = [p for p in dict.fromkeys(phrases or []) if isinstance(p, str) and p]
+    if not pool:
+        return None
+    if len(pool) == 1:
+        return pool[0]
+    col = "intro_phrase" if kind == "intro" else "outro_phrase"
+    past = _anchor_rows(brand)
+    same = next((r.get(col) for r in past if r["story"] == str(story) and r.get(col) in pool), None)
+    return same or _anchor_least(pool, [r.get(col) for r in past], story)
+
+
+def record_anchor(brand, story, anchor_info):
+    """Remember the anchor pick of a rendered story (upsert per brand+story; enabled/applied picks only)."""
+    if not isinstance(anchor_info, dict) or not (anchor_info.get("enabled") or anchor_info.get("applied")):
+        return
+    with _db() as con:
+        con.execute("delete from anchor_use where brand=? and story=?", (brand, str(story)))
+        con.execute(
+            "insert into anchor_use(ts, brand, story, pack, shot, anchor, studio, camera, aspect, voice, "
+            "intro_phrase, outro_phrase) values(?,?,?,?,?,?,?,?,?,?,?,?)",
+            (dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), brand, str(story),
+             anchor_info.get("pack"), anchor_info.get("shot"), anchor_info.get("anchor"),
+             anchor_info.get("studio"), anchor_info.get("camera"), anchor_info.get("aspect") or "vertical",
+             anchor_info.get("voice"), anchor_info.get("intro_phrase"), anchor_info.get("outro_phrase")))
+
+
 def record_concept(brand, story, family, concept):
     """A film's idea (concept.py), once per story. Its own table: the fingerprint's thresholds are calibrated."""
     with _db() as con:
@@ -480,19 +549,30 @@ def recent_sequences(brand, n=12):
 
 def report(brand, n=50):
     """How varied the last n videos were: per choice, how often the most used option came up (for the daily report),
-    and the guard's view (novelty: spread() of the last n, plus the re-rolls they took)."""
+    and the guard's view (novelty: spread() of the last n, plus the re-rolls they took). Anchor stats are additive."""
     past = history(brand, n)
-    if not past:
+    rows = _anchor_rows(brand, n)
+    if not past and not rows:
         return {}
     out = {}
-    for key in ("hook", "motif", "enter", "transition", "music", "scenes", "director", "theme"):
-        vals = [r.get(key) for r in past]
-        top = max(set(vals), key=vals.count)
-        out[key] = {"distinct": len(set(vals)), "most_used_share": round(vals.count(top) / len(vals), 2)}
-    names = [r["director"] for r in past]
-    out["director"]["share"] = {str(n): round(names.count(n) / len(names), 2) for n in sorted(set(names), key=str)}
-    novelty = spread(history(brand, n + RECENT), count=len(past))  # each of the last n against the RECENT before it
-    if novelty:
-        novelty["rerolls"] = sum(r.get("rerolls") or 0 for r in past)
-    out["novelty"] = novelty
+    if past:
+        for key in ("hook", "motif", "enter", "transition", "music", "scenes", "director", "theme"):
+            vals = [r.get(key) for r in past]
+            top = max(set(vals), key=vals.count)
+            out[key] = {"distinct": len(set(vals)), "most_used_share": round(vals.count(top) / len(vals), 2)}
+        names = [r["director"] for r in past]
+        out["director"]["share"] = {str(n): round(names.count(n) / len(names), 2) for n in sorted(set(names), key=str)}
+        novelty = spread(history(brand, n + RECENT), count=len(past))
+        if novelty:
+            novelty["rerolls"] = sum(r.get("rerolls") or 0 for r in past)
+        out["novelty"] = novelty
+    if rows:
+        def share(key):
+            vals = [r.get(key) for r in rows]
+            return {"distinct": len(set(vals)),
+                    "most_used_share": round(max(vals.count(v) for v in set(vals)) / len(vals), 2)}
+        out["anchor"] = {"videos": len(rows),
+                         "shot": share("shot"), "anchor": share("anchor"), "studio": share("studio"),
+                         "camera": share("camera"), "intro_phrase": share("intro_phrase"),
+                         "outro_phrase": share("outro_phrase")}
     return out

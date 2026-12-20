@@ -23,7 +23,11 @@ export const Root: React.FC = () => (
       fps={30}
       durationInFrames={90}
       defaultProps={sample as unknown as Record<string, unknown>}
-      calculateMetadata={({ props }) => ({ durationInFrames: (props as unknown as ShortProps).durationInFrames })}
+      calculateMetadata={({ props }) => {
+        const p = (props as unknown as ShortProps).profile;
+        return { width: p?.W ?? 1080, height: p?.H ?? 1920, fps: 30,
+          durationInFrames: (props as unknown as ShortProps).durationInFrames };
+      }}
     />
     {/* engine package's 4:5 carousel: one slide per frame (Slide.tsx) */}
     <Composition
@@ -34,7 +38,8 @@ export const Root: React.FC = () => (
       fps={30}
       durationInFrames={1}
       defaultProps={{ ...sample, slides: sample.scenes } as unknown as Record<string, unknown>}
-      calculateMetadata={({ props }) => ({ durationInFrames: Math.max(1, (props as unknown as SlideProps).slides.length) })}
+      calculateMetadata={({ props }) => ({ width: 1080, height: SLIDE_H, fps: 30,
+        durationInFrames: Math.max(1, (props as unknown as SlideProps).slides.length) })}
     />
   </>
 );

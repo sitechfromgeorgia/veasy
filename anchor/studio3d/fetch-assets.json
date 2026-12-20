@@ -1,0 +1,34 @@
+{
+  "pack": "studio-v1",
+  "created": "2026-12-20",
+  "destination": ".omp/shared3d",
+  "note": "Anchor GLBs are not committed to the repository; this manifest plus fetch-assets.mjs reproduces them by URL and sha256. The studio set is project-authored with Bob in anchor/studio3d/bob-studio.pipe and exported to bob-studio.glb (no fetch needed).",
+  "assets": [
+    {
+      "file": "business-woman-rigged.glb",
+      "title": "Business Woman",
+      "author": "Grab3D",
+      "licence": "CC0 1.0 Universal",
+      "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/legalcode",
+      "source_page": "https://grab3d.com/models/characters/business-woman/",
+      "url": "https://grab3d.com/dl/business-woman-rigged/business-woman-rigged.glb",
+      "sha256": "56b7f7e3917760cb7b86aa8ef4011940431fd8d379264472955f47b45d2cff0a",
+      "bytes": 13989296,
+      "credit": "\"Business Woman\" by Grab3D, CC0 1.0 (attribution optional; AI-assisted disclosure in licenses/grab3d_bw_LICENSE.txt)",
+      "ai_disclosure": "AI-assisted: base mesh and textures generated with an AI image-to-3D tool (Meshy), then cleaned up, scaled, textured and checked in Blender (Grab3D license file)."
+    },
+    {
+      "file": "businessman-rigged.glb",
+      "title": "Businessman",
+      "author": "Grab3D",
+      "licence": "CC0 1.0 Universal",
+      "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/legalcode",
+      "source_page": "https://grab3d.com/models/characters/businessman/",
+      "url": "https://grab3d.com/dl/businessman-rigged/businessman-rigged.glb",
+      "sha256": "f50a22d464f1a5a4d72422d5db5edd82b6f709c59d94789fc560e31c1bdff19b",
+      "bytes": 12498476,
+      "credit": "\"Businessman\" by Grab3D, CC0 1.0 (attribution optional; AI-assisted disclosure recorded for Grab3D assets)",
+      "ai_disclosure": "AI-assisted: Grab3D publishes these rigged characters as AI-assisted base mesh/textures (Meshy image-to-3D base, cleaned/scaled/textured in Blender; see licenses/grab3d_bw_LICENSE.txt)."
+    }
+  ]
+}

@@ -11,7 +11,7 @@
 // optional number beside it.
 import React, { useMemo } from "react";
 import { Easing, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
-import { CANVAS, FONT, INK, LINE_STRONG, MUTED, PANEL, RAIL_X, RED, SIDE, W } from "../brand";
+import { CANVAS, FONT, H, HAS_RAIL, INK, LINE_STRONG, MUTED, PANEL, RAIL_X, RED, SIDE, W } from "../brand";
 import { marked } from "../marker";
 import type { Scene } from "../types";
 import { beat, fitSize, Frame, In, measure, stepped, useTheme } from "../ui";
@@ -19,7 +19,6 @@ import { balancedLines, gridInside, insideAny, lerpView, placeCentred, placeName
   zoomIn } from "./mapgeo";
 import type { Placed, Pt, Rect, View } from "./mapgeo";
 
-const INNER = W - 2 * SIDE; // 952
 const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 const smooth = Easing.inOut(Easing.cubic);
 // the grid scene's pin: its tip is at (0, 100), the dot at (0, -122)
@@ -49,19 +48,20 @@ const num = (v: number, d: number) => {
 };
 
 export const MapWhere: React.FC<{ s: Scene; inner?: number; mode?: "where" | "focus" }> = (
-  { s, inner = INNER, mode = "where" }) => {
+  { s, inner = W - 2 * SIDE, mode = "where" }) => {
   const focus = mode === "focus"; // the map-focus scene: one region in the accent, no pin, a number beside the name
   const m = s.map!;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const { v } = useTheme();
   const kinetic = v === "kinetic";
-  const tight = inner < INNER - 40; // a card: less height
+  const wide = W > H;
+  const tight = inner < W - 2 * SIDE - 40; // a card: less height
   const boxW = inner;
-  const boxH = tight ? 420 : focus ? 490 : 540;
+  const boxH = wide ? (tight ? 200 : focus ? 240 : 280) : tight ? 420 : focus ? 490 : 540;
   // text that may reach below y=1100 stays left of the like/share rail; a card's content starts further right
-  const left = SIDE + (INNER - inner) / 2;
-  const textW = Math.min(inner, RAIL_X - left);
+  const left = SIDE + (W - 2 * SIDE - inner) / 2;
+  const textW = HAS_RAIL && RAIL_X !== null ? Math.min(inner, RAIL_X - left) : inner;
 
   // the timeline, squeezed into a short scene: outline, region lines, camera, pins. A focus scene is shorter and
   // lands its highlight early (a map-focus still is often looked at a third of the way in)
@@ -245,11 +245,12 @@ export const MapWhere: React.FC<{ s: Scene; inner?: number; mode?: "where" | "fo
   const place = String(s.place ?? "");
   const lns = placeLines(place);
   const pad = kinetic ? 28 : 0;
-  const size = fitSize(lns, textW - 2 * pad, focus ? (tight ? 76 : 92) : tight ? 104 : 120, focus ? 44 : 48);
+  const size = fitSize(lns, textW - 2 * pad, wide ? (focus ? 56 : 64) : focus ? (tight ? 76 : 92) : tight ? 104 : 120,
+    wide ? 32 : focus ? 44 : 48);
   // the focus number: big, counted once it arrives, with its label beside it (long labels wrap, never widen)
   const value = typeof s.value === "number" ? s.value : null;
   const vtext = value === null ? "" : num(value, decimalsOf(value));
-  const vsize = fitSize([vtext], textW * 0.55, tight ? 104 : 128, 56);
+  const vsize = fitSize([vtext], textW * 0.55, wide ? 64 : tight ? 104 : 128, wide ? 40 : 56);
   const vw = (measure(vtext, 700) * vsize) / 100;
   const labelW = Math.max(120, textW - vw - 28);
   const clip = `georgia-${s.from}`;
@@ -480,7 +481,7 @@ export const MapWhere: React.FC<{ s: Scene; inner?: number; mode?: "where" | "fo
       <div style={{ width: textW, height: 28, textAlign: "right", fontFamily: FONT, fontWeight: 400, fontSize: 24, lineHeight: 1.2,
         color: MUTED, opacity: m.credit ? 0.8 * draw : 0, whiteSpace: "nowrap" }}>{m.credit}</div>
       <In delay={8}>
-        <div style={{ marginTop: 8, maxWidth: textW }}>
+        <div style={{ marginTop: wide ? 4 : 8, maxWidth: textW }}>
           <div style={{ display: "inline-block", fontFamily: FONT, fontWeight: 700, fontSize: size, lineHeight: 1.12,
             color: kinetic ? CANVAS : INK, background: kinetic ? INK : "transparent",
             padding: kinetic ? `0 ${pad}px ${size * 0.1}px` : 0 }}>
@@ -498,8 +499,8 @@ export const MapWhere: React.FC<{ s: Scene; inner?: number; mode?: "where" | "fo
               </div>
             )}
             {s.label && (
-              <div style={{ fontFamily: FONT, fontWeight: 600, fontSize: 40, lineHeight: 1.25, color: MUTED, maxWidth: labelW }}>
-                {marked(s, "label", s.label, { px: 40 })}
+              <div style={{ fontFamily: FONT, fontWeight: 600, fontSize: wide ? 32 : 40, lineHeight: 1.25, color: MUTED, maxWidth: labelW }}>
+                {marked(s, "label", s.label, { px: wide ? 32 : 40 })}
               </div>
             )}
           </div>
@@ -507,8 +508,8 @@ export const MapWhere: React.FC<{ s: Scene; inner?: number; mode?: "where" | "fo
       )}
       {s.sub && (
         <In delay={14} at={beat(s, "sub")}>
-          <div style={{ fontFamily: FONT, fontWeight: 600, fontSize: 40, lineHeight: 1.3, color: MUTED, marginTop: 12,
-            maxWidth: textW }}>{marked(s, "sub", s.sub, { px: 44 })}</div>
+          <div style={{ fontFamily: FONT, fontWeight: 600, fontSize: wide ? 32 : 40, lineHeight: 1.3, color: MUTED, marginTop: 12,
+            maxWidth: textW }}>{marked(s, "sub", s.sub, { px: wide ? 32 : 44 })}</div>
         </In>
       )}
     </Frame>

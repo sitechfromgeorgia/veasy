@@ -296,7 +296,7 @@ def scene_schema(p, brand=None, director=None):
     return "\n".join(lines)
 
 
-def prompt(p, cluster, articles, avoid=None, brand=None, director=None, found=None, extra=""):
+def prompt(p, cluster, articles, avoid=None, brand=None, director=None, found=None, extra="", target_seconds=None):
     """The writer's prompt for a program that isn't news: the Georgian rulebook (K1-K22, not the news section),
     kaeasy's rules, the program's scenes and brief, the director's brief (directors.py), then the source."""
     from tt_shorts import directors, kaeasy, writer
@@ -312,6 +312,7 @@ def prompt(p, cluster, articles, avoid=None, brand=None, director=None, found=No
     return (f"{rules}\n\n{georgian + chr(10) * 2 if georgian else ''}{scene_schema(p, brand, director)}\n\n"
             f"The program's brief (where it differs from the shape above, the brief wins):\n{brief(p)}\n\n"
             f"{direction}{extra}{writer._variety_line(avoid)}"
+            + writer.length_line(formats.get(p["format"]), target_seconds, p["format"]) +
             f"დაწერე ამ წყაროს ვიდეოს სცენარი (პროგრამა: {p['label']}).\n" + "\n".join(facts) +
             f"\nნებადართული რიცხვები (მხოლოდ ეს): {', '.join(allowed_numbers[:60]) or 'არცერთი'}\n\n"
             f"--- წყარო ---\n{body}")
@@ -333,7 +334,7 @@ def writer_checks(p, story, articles, cluster, brand=None):
 
 
 def write(p, data, brand=None, avoid=None, on_problems=None, director=None, facts=None, rubric=None, extra="",
-          more_checks=None):
+          more_checks=None, target_seconds=None):
     """A source's data -> a story written under the program's brief, scenes and rules (writer.write does the rest:
     the model call, one or two repairs, the editor pass, identity from the data). on_problems: as writer.write's.
     A program whose writer is code (digest) builds the story without a model. rubric: its brief (extra) goes in the
@@ -344,5 +345,7 @@ def write(p, data, brand=None, avoid=None, on_problems=None, director=None, fact
         return digest.build(data, rubric or rubrics.get("digest"), brand)
     checks = (lambda s, a, c: writer_checks(p, s, a, c, brand) + (more_checks(s) if more_checks else []))
     return writer.write(data["cluster"], data["articles"], avoid=avoid,
-                        make_prompt=lambda c, a, av: prompt(p, c, a, av, brand, director, facts, extra),
-                        run_checks=checks, on_problems=on_problems, forgive=("concept:",))
+                        make_prompt=lambda c, a, av: prompt(p, c, a, av, brand, director, facts, extra,
+                                                            target_seconds=target_seconds),
+                        run_checks=checks, on_problems=on_problems, forgive=("concept:",),
+                        format_name=p["format"], target_seconds=target_seconds)

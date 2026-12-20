@@ -150,7 +150,7 @@ def selftest(update=False, stories=STORIES, looks=brand.LOOKS, threshold=None, t
     changed, new, updated, layout, same = [], [], [], [], 0
     for (name, look, themed, work, p, frames), rows in zip(meta, per):
         label = f"{name} {themed[0]}:{themed[1]}" if themed else name
-        r = probe.judge(rows, work / "public", frames, prefix=f"{label} {look}: ")
+        r = probe.judge(rows, work / "public", frames, prefix=f"{label} {look}: ", profile=p.get("profile"))
         layout += r["problems"]
         files = {x["frame"]: x["file"] for x in rows if x.get("file")}
         scenes = [{"scene": i, "type": s["type"], "frame": f, **hashes(files[f])}

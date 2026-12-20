@@ -391,7 +391,7 @@ class BlogWriterChecks(unittest.TestCase):
         story = {
             "headline": "SiTech ბლოგი",
             "category": "ai",
-            "narration": "სიტყვა " * 50 + "მეორე " + "სიტყვა " * 50 + "ბოლო " + "სიტყვა " * 91,
+            "narration": "სიტყვა " * 300 + "მეორე " + "სიტყვა " * 300 + "ბოლო " + "სიტყვა " * 301,
             "scenes": [
                 {"type": "hook", "at": "სიტყვა"},
                 {"type": "stat", "at": "მეორე", "value": 10},

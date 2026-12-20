@@ -22,12 +22,27 @@ from typing import Any, Iterable
 import numpy as np
 from PIL import Image
 
-from tt_shorts import flash, golden, ka_check, motion_rules, probe
+from tt_shorts import flash, golden, ka_check, motion_rules, probe, profile as profile_mod
 
 # Safe zone bounding constants (matches probe.C and brand.ts)
 C = probe.C
 SAFE_X0, SAFE_X1 = 100, 980
 SAFE_Y0, SAFE_Y1 = C.get("SCENE_TOP", 248), C.get("SCENE_BOTTOM", 1380)
+
+
+def _profile(profile=None):
+    if profile is None:
+        return None
+    return profile_mod.get(profile) if isinstance(profile, str) else profile
+
+
+def _safe_box(profile=None):
+    """(x0, x1, y0, y1): vertical keeps the existing box exactly; horizontal takes its profile's bands and sides."""
+    p = _profile(profile)
+    if not p or (p.get("W") == 1080 and p.get("H") == 1920):
+        return SAFE_X0, SAFE_X1, SAFE_Y0, SAFE_Y1
+    return (int(p.get("CAPTION_LEFT", SAFE_X0)), int(p.get("CAPTION_RIGHT", p.get("W", 1080) - SAFE_X0)),
+            int(p.get("SCENE_TOP", SAFE_Y0)), int(p.get("SCENE_BOTTOM", SAFE_Y1)))
 
 # 1. same_picture_twice thresholds (Hamming bit distance on dHash)
 # 32x32 band hash has 1024 bits; 16x16 frame hash has 256 bits.
@@ -135,11 +150,12 @@ def same_picture_twice(scene_hashes: list[dict[str, Any]]) -> list[dict[str, Any
 # -----------------------------------------------------------------------------
 
 
-def _analyze_frame_luminance(im: Image.Image) -> tuple[float, float, float, float]:
+def _analyze_frame_luminance(im: Image.Image, profile=None) -> tuple[float, float, float, float]:
     """Returns (rho_center, rho_borders, dynamic_range_center, visual_mass)."""
     grey = im.convert("L")
     w, h = grey.size
     arr = np.array(grey, dtype=np.uint8)
+    safe_x0, safe_x1, safe_y0, safe_y1 = _safe_box(profile)
 
     # Background luminance estimation via frame corners
     corner_size = 40
@@ -155,8 +171,8 @@ def _analyze_frame_luminance(im: Image.Image) -> tuple[float, float, float, floa
     is_ink = np.abs(arr.astype(np.float32) - bg_lum) >= 30.0
 
     # Crop to central safe zone
-    y0, y1 = max(0, SAFE_Y0), min(h, SAFE_Y1)
-    x0, x1 = max(0, SAFE_X0), min(w, SAFE_X1)
+    y0, y1 = max(0, safe_y0), min(h, safe_y1)
+    x0, x1 = max(0, safe_x0), min(w, safe_x1)
     center_ink = is_ink[y0:y1, x0:x1]
     center_lum = arr[y0:y1, x0:x1]
 
@@ -182,7 +198,8 @@ def _analyze_frame_luminance(im: Image.Image) -> tuple[float, float, float, floa
     return rho_center, rho_borders, dyn_range, visual_mass
 
 
-def empty_middle(stills: list[str | pathlib.Path], scene_types: list[str] | None = None) -> list[dict[str, Any]]:
+def empty_middle(stills: list[str | pathlib.Path], scene_types: list[str] | None = None,
+                 profile=None) -> list[dict[str, Any]]:
     """Detect frames where central safe zone has collapsed ink or washed-out content."""
     findings = []
     types = scene_types or []
@@ -192,7 +209,7 @@ def empty_middle(stills: list[str | pathlib.Path], scene_types: list[str] | None
             continue
         sc_type = types[i] if i < len(types) else "scene"
         with Image.open(p) as im:
-            rho_center, rho_borders, dyn_range, _ = _analyze_frame_luminance(im)
+            rho_center, rho_borders, dyn_range, _ = _analyze_frame_luminance(im, profile)
 
         if rho_center < MIN_CENTER_INK_SHARE:
             findings.append(_finding(
@@ -227,7 +244,8 @@ def empty_middle(stills: list[str | pathlib.Path], scene_types: list[str] | None
 # -----------------------------------------------------------------------------
 
 
-def no_hero_frame(stills: list[str | pathlib.Path], story: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+def no_hero_frame(stills: list[str | pathlib.Path], story: dict[str, Any] | None = None,
+                  profile=None) -> list[dict[str, Any]]:
     """Verify that video possesses a climactic visual anchor / hero frame."""
     if not stills:
         return []
@@ -238,7 +256,7 @@ def no_hero_frame(stills: list[str | pathlib.Path], story: dict[str, Any] | None
         if not p.is_file():
             continue
         with Image.open(p) as im:
-            _, _, _, mass = _analyze_frame_luminance(im)
+            _, _, _, mass = _analyze_frame_luminance(im, profile)
             masses.append(mass)
 
     if not masses:
@@ -270,28 +288,37 @@ RAIL_Y0, RAIL_Y1 = 1100, 1552
 RAIL_MAX_INK = 0.004   # share of the rail region that may carry ink
 
 
-def safe_zone_ink(stills: list[str | pathlib.Path], scene_types: list[str] | None = None) -> list[dict[str, Any]]:
-    """Ink in the social rail (x > 940, y 1100..1552): scene text must stay out of it."""
+def safe_zone_ink(stills: list[str | pathlib.Path], scene_types: list[str] | None = None,
+                  profile=None) -> list[dict[str, Any]]:
+    """Ink in the social rail (x > RAIL_X, y RAIL_Y..CAPTION_BOTTOM): scene text must stay out of it. A profile
+    without a social rail (horizontal) has no rail check; expected frame size comes from the profile."""
+    p = _profile(profile)
+    if p is not None and (p.get("HAS_RAIL") is False or p.get("RAIL_X") is None):
+        return []
     findings = []
     types = scene_types or []
+    rail_x = int(p.get("RAIL_X", RAIL_X0)) if p else RAIL_X0
+    rail_y0 = int(p.get("RAIL_Y", RAIL_Y0)) if p else RAIL_Y0
+    rail_y1 = int(p.get("CAPTION_BOTTOM", RAIL_Y1)) if p else RAIL_Y1
+    expect = (int(p.get("W", 1080)), int(p.get("H", 1920))) if p else (1080, 1920)
     for i, path in enumerate(stills):
-        p = pathlib.Path(path)
-        if not p.is_file():
+        path = pathlib.Path(path)
+        if not path.is_file():
             continue
-        with Image.open(p) as im:
+        with Image.open(path) as im:
             grey = np.array(im.convert("L"), dtype=np.float32)
         h, w = grey.shape
-        if (w, h) != (1080, 1920):
+        if (w, h) != expect:
             continue
         bg = float(np.median(np.concatenate([grey[:40, :40].ravel(), grey[:40, -40:].ravel(),
                                              grey[-40:, :40].ravel(), grey[-40:, -40:].ravel()])))
-        region = np.abs(grey[RAIL_Y0:RAIL_Y1, RAIL_X0:] - bg) >= 60.0
+        region = np.abs(grey[rail_y0:rail_y1, rail_x:] - bg) >= 60.0
         share = float(region.mean())
         if share > RAIL_MAX_INK:
             findings.append(_finding(
                 "safe_zone",
                 f"scene {i} ({types[i] if i < len(types) else 'scene'}): {share:.1%} of the social rail "
-                f"(x>{RAIL_X0}, y {RAIL_Y0}..{RAIL_Y1}) carries ink (max {RAIL_MAX_INK:.1%}): pull the text left",
+                f"(x>{rail_x}, y {rail_y0}..{rail_y1}) carries ink (max {RAIL_MAX_INK:.1%}): pull the text left",
                 scene=i, hold=False))
     return findings
 
@@ -443,10 +470,10 @@ def reading_time_holds(story_or_props: dict[str, Any], plan_data: dict[str, Any]
     return findings
 
 
-def flash_holds(video_or_frames: str | pathlib.Path | np.ndarray) -> list[dict[str, Any]]:
+def flash_holds(video_or_frames: str | pathlib.Path | np.ndarray, profile=None) -> list[dict[str, Any]]:
     """ITU-R BT.1702 flash safety check. Holds a render."""
     if isinstance(video_or_frames, (str, pathlib.Path)):
-        rep = flash.measure(str(video_or_frames))
+        rep = flash.measure(str(video_or_frames), profile=profile)
     else:
         rep = flash.judge(video_or_frames)
 
@@ -464,6 +491,7 @@ def check_eyes(
     stills: list[str | pathlib.Path] | None = None,
     plan_data: dict[str, Any] | None = None,
     video_path: str | pathlib.Path | None = None,
+    profile=None,
 ) -> dict[str, Any]:
     """Execute all free pixel, layout, and pacing checks on a story and its stills.
 
@@ -479,7 +507,7 @@ def check_eyes(
 
     # 2. Flash safety hold (if video path provided)
     if video_path and pathlib.Path(video_path).is_file():
-        findings.extend(flash_holds(video_path))
+        findings.extend(flash_holds(video_path, profile=profile))
 
     # 3. Spoken redundancy check (Plan/Story text analysis)
     findings.extend(spoken_redundancy(story))
@@ -495,9 +523,9 @@ def check_eyes(
     if stills:
         scene_hashes = hashes_of_stills(stills)
         findings.extend(same_picture_twice(scene_hashes))
-        findings.extend(empty_middle(stills, scene_types))
-        findings.extend(no_hero_frame(stills, story))
-        findings.extend(safe_zone_ink(stills, scene_types))
+        findings.extend(empty_middle(stills, scene_types, profile=profile))
+        findings.extend(no_hero_frame(stills, story, profile=profile))
+        findings.extend(safe_zone_ink(stills, scene_types, profile=profile))
 
     holds = [f for f in findings if f["hold"]]
     warnings = [f for f in findings if not f["hold"]]

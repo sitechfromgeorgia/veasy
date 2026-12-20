@@ -271,7 +271,7 @@ def _make_film(
         from tt_shorts import engine as engine_mod
         written = engine_mod.write_story(intent.get("source"), intent["ref"], brand=b_name,
                                          program=intent.get("program"), director=overrides.get("director"),
-                                         style=style, scenario=scenario)
+                                         style=style, scenario=scenario, length=length)
         if written.get("problems"):
             return {"status": "error", "stage": "write", "problems": written["problems"], "request": request,
                     "story": written["story"]}

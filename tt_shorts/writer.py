@@ -15,7 +15,7 @@ import time
 import urllib.error
 import urllib.request
 
-from tt_shorts import (art, catalog, drawings, editor, icons, illustrator, ka_check, kaeasy, meta,
+from tt_shorts import (art, catalog, drawings, editor, formats, icons, illustrator, ka_check, kaeasy, meta,
                        motion_rules, news_check, normalise, proofread, vignettes)
 from tt_shorts.normalise import HANG, hook_lines  # noqa: F401 - the hook's typesetting lives with the hook pass
 
@@ -379,8 +379,40 @@ def _variety_line(avoid: list[str] | None) -> str:
             "(pair, steps, bars, trend, change, timeline, quote, draw...), never a type the story has no facts for.\n\n")
 
 
+def length_window(fmt, target_seconds=None, format_name=None) -> tuple[int, int]:
+    """The seconds the writer is asked to aim for inside a format's window (never outside it)."""
+    lo, hi = fmt["min_seconds"], fmt["max_seconds"]
+    if target_seconds:
+        target = max(lo, min(hi, float(target_seconds)))
+        return max(lo, round(target * 0.85)), min(hi, round(target * 1.15))
+    if format_name == "news-anchor" or (hi - lo > 30 and lo < 60 and "anchor" in (format_name or "")):
+        return max(lo, 60), min(hi, 180)
+    if hi - lo <= 30:
+        return lo, hi
+    if lo >= 60:
+        return lo, min(hi, lo + 30)
+    return max(lo, min(30, hi)), min(hi, 60)
+
+
+def length_line(fmt, target_seconds=None, format_name=None) -> str:
+    """The prompt line that tells the model the film's spoken length and rough word budget."""
+    lo, hi = length_window(fmt, target_seconds, format_name)
+    words = round((target_seconds or (lo + hi) / 2) * 1.33)
+    if target_seconds:
+        return (f"დაწერე დაახლოებით {float(target_seconds):g} წამიანი ვიდეოს სცენარი "
+                f"(ფორმატის ფანჯარა {fmt['min_seconds']}-{fmt['max_seconds']} წმ, ~{words} სიტყვა).\n")
+    return (f"დაწერე {lo}-{hi} წამიანი ვიდეოს სცენარი "
+            f"(ფორმატის ფანჯარა {fmt['min_seconds']}-{fmt['max_seconds']} წმ, ~{words} სიტყვა).\n")
+
+
+def token_budget(seconds) -> int:
+    """Completion budget for a script of about `seconds` (the old 1800 budget truncated long scripts)."""
+    return max(1800, int(seconds * 14) + 600)
+
+
 def _prompt(cluster: dict, articles: list[str], avoid: list[str] | None = None, mistakes: str = "",
-            director: dict | None = None, facts: dict | None = None, extra: str = "", extra_types=()) -> str:
+            director: dict | None = None, facts: dict | None = None, extra: str = "", extra_types=(),
+            format_name: str | None = None, target_seconds=None, length_line_override: str | None = None) -> str:
     """director (directors.py, assigned by code before writing): its brief, only its scene types, the facts.
     extra: a rubric's brief (rubrics.brief_block), after the director's; extra_types: the scene types its shape
     names, added to the director's menu."""
@@ -408,7 +440,7 @@ def _prompt(cluster: dict, articles: list[str], avoid: list[str] | None = None, 
     )
     return (f"{STYLE}\n\n{georgian + chr(10) * 2 if georgian else ''}{shape}\n\n{direction}{extra}{_variety_line(avoid)}"
             f"{mistakes + chr(10) * 2 if mistakes else ''}{hard}"
-            f"დაწერე ამ კლასტერის 30-40 წამიანი ვიდეოს სცენარი.\n"
+            f"{(length_line_override or length_line(formats.get(format_name or 'news'), target_seconds, format_name))}"
             f"სათაური: {cluster.get('headline', '')}\n"
             f"კატეგორია: {cluster.get('category', 'general')}\n"
             f"წყაროების რაოდენობა: {cluster.get('source_count', 0)}\n"
@@ -591,7 +623,7 @@ def _drop_owned(story: dict) -> None:
 def write(cluster: dict, articles: list[str], model: str | None = None, repairs: int = 4,
           avoid: list[str] | None = None, make_prompt=None, run_checks=None, mistakes: str = "",
           on_problems=None, director: dict | None = None, facts: dict | None = None, extra: str = "",
-          extra_types=(), forgive: tuple = ()) -> dict:
+          extra_types=(), forgive: tuple = (), format_name: str | None = None, target_seconds=None) -> dict:
     """avoid: the scene orders the latest videos used (variety.recent_sequences), so this one can differ.
     make_prompt(cluster, articles, avoid) / run_checks(story, articles, cluster): a program's own prompt and rule
     tier (programs.write); by default the news cluster's (_prompt, _checks). mistakes: the brand's recent failed
@@ -608,17 +640,23 @@ def write(cluster: dict, articles: list[str], model: str | None = None, repairs:
             model = NVIDIA_MODEL
         else:
             model = MODEL
-    prompt_of = make_prompt or (lambda c, a, av: _prompt(c, a, av, mistakes, director, facts, extra, extra_types))
+    fmt_name = format_name or "news"
+    fmt = formats.get(fmt_name)
+    span_hi = length_window(fmt, target_seconds, fmt_name)[1]
+    budget = token_budget(max(float(target_seconds or 0), span_hi))
+    prompt_of = make_prompt or (lambda c, a, av: _prompt(
+        c, a, av, mistakes, director, facts, extra, extra_types, fmt_name, target_seconds))
     base_checks = run_checks or _checks
     checks_of = lambda st, a, c: _empty_problems(st) + base_checks(st, a, c)  # noqa: E731
     ctx = {"cluster": cluster, "director": director, "facts": facts}  # normalise: the director's gates bind its cuts
     first = prompt_of(cluster, articles, avoid)
     try:
-        story = _story(_call(first, model))
+        story = _story(_call(first, model, max_tokens=budget))
     except ValueError:
         # The writer sometimes answers in prose with no JSON at all (deepseek-flash did on 2026-11-08
         # and cost a whole render). One strict retry is far cheaper than a failed job.
-        story = _story(_call(first + "\n\nდააბრუნე მხოლოდ JSON ობიექტი, ყოველგვარი ტექსტის გარეშე.", model))
+        story = _story(_call(first + "\n\nდააბრუნე მხოლოდ JSON ობიექტი, ყოველგვარი ტექსტის გარეშე.", model,
+                             max_tokens=budget))
     story.pop("sources", None)
     story.pop("date", None)
     story.pop("director", None)  # code assigns it (directors.py), like the date
@@ -648,9 +686,10 @@ def write(cluster: dict, articles: list[str], model: str | None = None, repairs:
                + _still_hint(found)
                + "დააბრუნე სრული გასწორებული JSON მხოლოდ.")
         try:
-            fixed = _story(_call(fix, model))
+            fixed = _story(_call(fix, model, max_tokens=budget))
         except ValueError:  # the repair came back as prose or cut-off JSON: one strict ask, like the first pass
-            fixed = _story(_call(fix + "\n\nდააბრუნე მხოლოდ JSON ობიექტი, ყოველგვარი ტექსტის გარეშე.", model))
+            fixed = _story(_call(fix + "\n\nდააბრუნე მხოლოდ JSON ობიექტი, ყოველგვარი ტექსტის გარეშე.", model,
+                                 max_tokens=budget))
         fixed.pop("sources", None)
         fixed.pop("date", None)
         fixed.pop("director", None)
@@ -700,7 +739,7 @@ def write(cluster: dict, articles: list[str], model: str | None = None, repairs:
         # numbers and anchors frozen; the pre-edit script is kept when the edit breaks a check). It runs BEFORE the
         # Antigravity word check below, never after it: the owner, 2026-12-19, story 150622, saw a text that the
         # Antigravity gate had never read, because this pass used to run after the gate.
-        edited = _edit(story, articles, cluster, model)
+        edited = _edit(story, articles, cluster, model, max_tokens=budget)
         if edited:
             edited.pop("director", None)
             _drop_owned(edited)
@@ -761,7 +800,7 @@ def write(cluster: dict, articles: list[str], model: str | None = None, repairs:
     return story
 
 
-def _edit(story: dict, articles: list[str], cluster: dict, model: str) -> dict | None:
+def _edit(story: dict, articles: list[str], cluster: dict, model: str, max_tokens: int = 1800) -> dict | None:
     rule = ("შენ ხარ ქართული ტექსტის რედაქტორი. ქვემოთ მოცემულია ვიდეოს სცენარის JSON და სტატიები. "
             "გაასწორე მხოლოდ ქართული ენა: გრამატიკა, კალკები, სიტყვათა რიგი, ბუნებრივი მეტყველება. "
             "ფაქტები, სახელები, რიცხვები, ციტატები და ციტატის სიტყვები უცვლელი დარჩეს. "
@@ -771,7 +810,7 @@ def _edit(story: dict, articles: list[str], cluster: dict, model: str) -> dict |
     body = "\n\n".join(f"--- სტატია {i + 1} ---\n{a[:2200]}" for i, a in enumerate(articles[:3]))
     prompt = f"{rule}\n\n{json.dumps(story, ensure_ascii=False)}\n\n{body}"
     try:
-        return _object(_call(prompt, model, max_tokens=1800))
+        return _object(_call(prompt, model, max_tokens=max_tokens))
     except Exception:
         return None
 

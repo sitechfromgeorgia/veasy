@@ -8,9 +8,19 @@ The same model also transcribes the track (greedy CTC) into <words>.heard.txt: s
 it with the text the voice was given, to flag words the voice skipped or said differently ($0, no extra model).
 """
 import json
+import os
 import sys
 
 MODELS = {"ka": "xsway/wav2vec2-large-xlsr-georgian"}  # Apache-2.0; the WhisperX alignment default for ka
+ALIGN_CHUNK_SECONDS = float(os.environ.get("SHORTS_ALIGN_CHUNK_SECONDS", "25"))
+
+
+def chunk_bounds(samples, rate, seconds=None):
+    """[(start, end)] sample windows for the CTC forward pass: 25 s windows keep a 1-2 minute script's attention
+    memory bounded (the whole 3-minute audio in one forward pass is quadratic in the time steps)."""
+    seconds = float(seconds or ALIGN_CHUNK_SECONDS)
+    size = max(1, int(rate * seconds))
+    return [(i, min(samples, i + size)) for i in range(0, samples, size)]
 
 
 def load_wav(path, torch):
@@ -41,9 +51,12 @@ def align(audio, text, lang="ka"):
 
     wav, sr = load_wav(audio, torch)
     wav = torchaudio.functional.resample(wav.mean(0), sr, 16000)
+    parts = []
     with torch.inference_mode():
-        inputs = proc(wav.numpy(), sampling_rate=16000, return_tensors="pt").input_values
-        emission = torch.log_softmax(model(inputs).logits, dim=-1)
+        for start, end in chunk_bounds(wav.shape[0], 16000):
+            inputs = proc(wav[start:end].numpy(), sampling_rate=16000, return_tensors="pt").input_values
+            parts.append(model(inputs).logits)
+        emission = torch.log_softmax(torch.cat(parts, dim=1), dim=-1)
     sec_per_frame = wav.shape[0] / 16000 / emission.shape[1]
     align.heard = proc.batch_decode(emission.argmax(-1))[0]  # what the model hears, for the voice check
 

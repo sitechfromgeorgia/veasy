@@ -299,6 +299,13 @@ def validate(b, dirs):
     bad = sorted(set(b["voice_by_family"].values()) - known)
     if bad:
         raise BrandError(f"brand {name}: voice_by_family names unknown presets {bad}")
+    if "anchor" in b:
+        from tt_shorts import anchor as anchor_mod
+        anchor_problems = anchor_mod.brand_config_problems(b.get("anchor"), known=known)
+        if anchor_problems:
+            raise BrandError(f"brand {name}: \"anchor\": {'; '.join(anchor_problems)}")
+    if "anchor" in b and not isinstance(b["anchor"], dict):
+        raise BrandError(f"brand {name}: anchor is an object {{label, illustrative, anchors, shots, intro, outro}}")
     if "{id}" not in b["link"].get("qr", ""):  # display may leave it out (long slugs don't fit the footer)
         raise BrandError(f"brand {name}: link.qr must contain {{id}}")
     if not b["link"].get("display"):
@@ -503,6 +510,10 @@ def summary(b):
             "styles": allowed_styles(b),
             "still": f"assets/stills/brand-{b['name']}.jpg",
             "default_theme": b["default_theme"],
+            **({"anchor": {"label": b["anchor"]["label"], "illustrative": b["anchor"]["illustrative"],
+                           "anchors": b["anchor"]["anchors"], "shots": b["anchor"]["shots"],
+                           "intro": b["anchor"]["intro"], "outro": b["anchor"]["outro"]}
+                } if isinstance(b.get("anchor"), dict) else {}),
             "themes": {t: {"label": s["label"], "about": s["about"], "allowed": s["allowed"], "mode": mode(s["colors"]),
                            "canvas": s["colors"]["canvas"], "ink": s["colors"]["ink"], "accent": s["colors"]["accent"]}
                        for t, s in b["themes"].items()}}

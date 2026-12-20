@@ -20,8 +20,8 @@ import pathlib
 import shutil
 import subprocess
 
-from tt_shorts import (art, assets, beats as beat_track, brand, captions, chapters as chapters_of, directors,
-                       geo, icons, meta, music_hits, onetake, plates, rubrics, sfx as effects, speech, store, swipe, thread, variety, vignettes,
+from tt_shorts import (anchor as anchor_mod, art, assets, beats as beat_track, brand, captions, chapters as chapters_of, directors,
+                       geo, icons, meta, music_hits, onetake, plates, profile, rubrics, sfx as effects, speech, store, swipe, thread, variety, vignettes,
                        voices)
 
 ROOT = speech.ROOT
@@ -52,6 +52,7 @@ def _scene(s, a, b, mark=None, media=None, plate=None):
     out.pop("media", None)
     out.pop("show", None)
     out.pop("plate", None)
+    out.pop("code", None)  # code-only authoring marker: the renderer sees type + anchor backdrop
     if s.get("plate") and plate and s["plate"].get("asset") in plate:  # plates.py for_props: the toned clip
         out["plate"] = {**plate[s["plate"]["asset"]], "layout": s["plate"].get("layout") or "mid"}
     if s.get("media") and media and s["media"].get("asset") in media:
@@ -120,7 +121,7 @@ def choose(story, variant, transition="auto", music="family", director=None, sty
 def build(story_path, variant="auto", engine="edge", tone=None, edge_voice=speech.EDGE_VOICES["eka"], platform="shorts",
           caption_design=None, music="family", transition="auto", style=None, outro=swipe.DEFAULT_OUTRO, director=None,
           sfx="off", theme="default", beats="on",
-          chapters="off"):
+          chapters="off", anchor="off", aspect="vertical"):
     """Story -> (work dir, Remotion props). music: "family" (by category), a family name, or "off".
     transition: "auto" (variety picks one that suits the look), one of TRANSITIONS, or the story's own
     "transition" field when neither the format nor the flag names one.
@@ -134,7 +135,11 @@ def build(story_path, variant="auto", engine="edge", tone=None, edge_voice=speec
     theme: "default" (the pack's), "auto" (variety picks among the pack's allowed themes) or a theme's name
     (theme_for); props.brand carries that theme's colors, props.theme its name, and its logo files are copied.
     beats: on | off (beats.py: a change inside each scene every 1.5-3 s, on the words); chapters: auto | on | off
-    (chapters.py: the "01 / 03" bar; auto: for a video of chapters.AUTO_SECONDS or more)."""
+    (chapters.py: the "01 / 03" bar; auto: for a video of chapters.AUTO_SECONDS or more).
+    aspect: vertical | horizontal (profile.py: vertical 1080x1920 unchanged; horizontal 1920x1080 with its own
+    bands and caption box; props["profile"] carries the active layout)."""
+    prof = profile.get(aspect)
+    aspect_name = aspect if aspect in profile.PROFILES else profile.ALIASES.get(str(aspect), profile.DEFAULT)
     story = json.loads(pathlib.Path(story_path).read_text(encoding="utf-8"))
     if transition in (None, "auto") and story.get("transition") in TRANSITIONS:
         transition = story["transition"]  # the story's own cut; an explicit format or flag still wins
@@ -144,11 +149,17 @@ def build(story_path, variant="auto", engine="edge", tone=None, edge_voice=speec
     category = story.get("category", "")
     did = director or story.get("director")
     b = brand.themed(b, theme_for(story, theme, directors.get(did) if did else None))
+    story = anchor_mod.apply(story, {"anchor": anchor}, brand_name=b["name"], aspect=aspect_name)
+    info = story.get("anchor") or {}
+    anchor_requested = anchor != "off"
+    if info.get("applied"):
+        tone = info.get("voice")  # the picked anchor maps to the approved preset; one voice track
     if variant == "auto":  # the look follows the kind of story (the pack's look_by_family)
         variant = meta.variant_for(category, b)
     design = caption_design or CAPTIONS
     work = store.work_dir(f"{b['name']}-{sid}-{variant}-{design}-{engine}"
-                          + ("" if b["theme"] == b["default_theme"] else f"-{b['theme']}"))
+                          + ("" if b["theme"] == b["default_theme"] else f"-{b['theme']}")
+                          + ("" if aspect_name == profile.DEFAULT else f"-{aspect_name}"))
     key = speech.voice_key(story, engine, tone, edge_voice)
     voice_dir = store.voice_dir(key) if key else work  # one cached track per voice + text: other looks cost no TTS
     public = work / "public"
@@ -180,9 +191,28 @@ def build(story_path, variant="auto", engine="edge", tone=None, edge_voice=speec
             shutil.copy(f, public / f.name)
     d = meta.ka_date(story["date"], b)
     link_shown, opens = meta.links(story, platform, b)  # the pack's story page, or the source's own (a law's article)
+    scenes_props = icons.attach([_scene(s, a, z, m, media, plate) for s, a, z, m in zip(
+        shown, marks, marks[1:], speech.mark_frames(shown, words, marks, sid, meta.family(category, b)))], story)
+    geo.attach(scenes_props, meta.family(category, b), b["strings"])  # a Georgian place: only what its map scene draws
+    anchor_payload = None
+    if info.get("applied"):
+        hook_scene = scenes_props[0]
+        anchor_idx = next((i for i, s in enumerate(scenes_props) if s.get("type") == "anchor"), None)
+        if anchor_idx is None:
+            info["warning"] = "anchor applied but the props carry no anchor scene"
+        else:
+            anchor_scene = scenes_props[anchor_idx]
+            ranges = {"intro": [int(hook_scene["from"]), int(hook_scene["duration"])],
+                      "outro": [int(anchor_scene["from"]), int(anchor_scene["duration"])]}
+            anchor_payload = anchor_mod.for_props(story, public, audio, words, ranges)
+            info = story.get("anchor") or info
+        if anchor_payload:
+            hook_scene["anchor"] = dict(anchor_payload["intro"])
+            anchor_scene["anchor"] = dict(anchor_payload["outro"])
     props = {
         "brand": brand.for_remotion(b),
         "theme": b["theme"],  # the pack's theme the video is drawn in (brand.themed): its colors are props.brand's
+        "profile": prof, "aspect": aspect_name, "width": prof["W"], "height": prof["H"],
         "variant": variant, "id": sid, "program": story.get("program"), "category": meta.category_label(category, b),
         "date": {k: d[k] for k in ("date", "time", "weekday")},
         "when": meta.when(d, b),
@@ -195,8 +225,7 @@ def build(story_path, variant="auto", engine="edge", tone=None, edge_voice=speec
         "style": {**{k: st[k] for k in variety.OPTIONS}, **(directors.style(chosen) if chosen else {})},
         "novelty": novelty,  # the guard's report (variety.choose): the nearest recent video, re-rolls, a warning
         "outro": outro, "outroFrom": chip,  # the frame the outro chip comes in (None: the end card)
-        "scenes": icons.attach([_scene(s, a, z, m, media, plate) for s, a, z, m in zip(
-            shown, marks, marks[1:], speech.mark_frames(shown, words, marks, sid, meta.family(category, b)))], story),
+        "scenes": scenes_props,
         "motifIcon": icons.nodes(main) if st["motif"] == "icons" else None,  # the icon tiled in the background
         "words": words,
         "captions": None,  # below, once the scenes are built (keyword captions read their em phrases and names)
@@ -207,13 +236,16 @@ def build(story_path, variant="auto", engine="edge", tone=None, edge_voice=speec
         # words the aligner barely heard: the voice may have skipped or changed them (speech.voice_qa; Gemini only)
         "voiceQa": story.get("qa", {}).get("voice", []),
     }
-    geo.attach(props["scenes"], meta.family(category, b), b["strings"])  # a Georgian place: only what its map scene draws
+    if anchor_payload:
+        props["anchor"] = anchor_payload
+    elif anchor_requested or info.get("applied"):
+        props["anchor"] = {"enabled": False, "warning": info.get("warning") or "anchor clip assembly failed"}
     props["captions"] = captions.layout(words, design, end=marks[-1] / FPS, font=b["_fonts"]["700"],
                                         keys=captions.candidates(props["scenes"], FPS) if design == "keyword" else None,
-                                        style=brand.keyword_style(b))
+                                        style=brand.keyword_style(b), profile=prof)
     # what stands on a scene's foot stays clear of the captions where they reach into the scene band (the roll's
     # upper row); the page and keyword boxes start where the band ends, so nothing moves for them
-    reach = captions.reach(props["captions"])
+    reach = captions.reach(props["captions"], prof)
     foot = reach if reach < thread.SCENE_BOTTOM - 20 else None
     props["threadWarnings"] = thread.attach(props, story, foot)  # the film's object, its seats and its state (thread.py)
     props["threadWarnings"] += vignettes.attach(props, story, foot)  # else 1-3 drawings of the subject (vignettes.py)
@@ -338,6 +370,6 @@ if __name__ == "__main__":
         for p in render_stills(work, [int(x) for x in a.still.split(",")], pathlib.Path(a.out) / "stills"):
             print(p)
     else:
-        name = f"{props['id']}-{props['variant']}" + ("" if a.voice == "gemini" else f"-{a.voice}") + (f"-{a.captions}" if a.captions else "")
+        name = f"{props['id']}-{props['variant']}" + ("" if a.voice == "gemini" else f"-{a.voice}") + (f"-{a.captions}" if a.captions else "") + ("" if props.get("aspect") == "vertical" else f"-{props['aspect']}")
         out = render_video(work, props, pathlib.Path(a.out) / f"{name}.mp4")
         print(f"{out} | {props['durationInFrames'] / FPS:.1f}s | {len(props['scenes'])} scenes | music {props['music']}")

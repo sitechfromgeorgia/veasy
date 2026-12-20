@@ -1,6 +1,7 @@
 work/
 out/
 data/
+.omp/
 .venv/
 .venv-align/
 # composed on the server by tools/compose_music.py (deterministic, ~19 MB): not in git

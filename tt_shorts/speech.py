@@ -29,6 +29,8 @@ ASSETS = ROOT / "assets"
 FPS = 30
 GEMINI_TTS = os.environ.get("SHORTS_GEMINI_TTS", "gemini-3.8-flash-tts")
 ALIGN_PYTHON = os.environ.get("ALIGN_PYTHON", sys.executable)
+TTS_TIMEOUT = int(os.environ.get("SHORTS_TTS_TIMEOUT", "900"))  # a 3-minute script's generation can outlast 4 min
+ALIGN_CHUNK_SECONDS = float(os.environ.get("SHORTS_ALIGN_CHUNK_SECONDS", "25"))  # long audio aligns in windows
 EDGE_VOICES = {"eka": "ka-GE-EkaNeural", "giorgi": "ka-GE-GiorgiNeural"}
 # seconds on screen at least, per scene type (brushes/<type>.json min_seconds): a chart or a drawing builds up and
 # must then be seen
@@ -112,7 +114,7 @@ def gemini_speak(text, wav, words_json, preset, slug=None):
     req = urllib.request.Request("https://generativelanguage.googleapis.com/v1beta/interactions", json.dumps(body).encode(),
                                  {"Content-Type": "application/json", "x-goog-api-key": os.environ["GEMINI_API_KEY"]})
     try:
-        with urllib.request.urlopen(req, timeout=240) as r:
+        with urllib.request.urlopen(req, timeout=TTS_TIMEOUT) as r:
             out = json.loads(r.read())
     except urllib.error.HTTPError as e:
         raise ConnectionError(f"gemini tts HTTP {e.code}: {e.read()[:300]!r}")
@@ -129,7 +131,8 @@ def gemini_speak(text, wav, words_json, preset, slug=None):
     said = wav.with_suffix(".spoken.txt")
     said.write_text(text, encoding="utf-8")
     subprocess.run([ALIGN_PYTHON, "-m", "tt_shorts.align", str(wav), str(said), str(words_json), "ka"], cwd=ROOT,
-                   check=True, env={**os.environ, "HF_HOME": os.environ.get("HF_HOME", str(ROOT / "data" / "hf"))})
+                   check=True, env={**os.environ, "HF_HOME": os.environ.get("HF_HOME", str(ROOT / "data" / "hf")),
+                                     "SHORTS_ALIGN_CHUNK_SECONDS": str(ALIGN_CHUNK_SECONDS)})
 
 
 def lend_time(starts, types, most=LEND):

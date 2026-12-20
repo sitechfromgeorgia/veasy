@@ -59,8 +59,19 @@ def today():
     return dt.date.today().isoformat()
 
 
-def job_name(brand, ref, fmt):
-    return f"{safe(brand)}-{safe(ref)}-{safe(fmt)}"
+def _aspect_suffix(aspect="vertical"):
+    if not aspect:
+        return ""
+    try:
+        from tt_shorts import profile
+        p = profile.get(aspect)
+        return "-16x9" if p["W"] > p["H"] else ""
+    except Exception:  # noqa: BLE001 - an unknown aspect stays on the vertical naming
+        return "-16x9" if str(aspect) in ("horizontal", "16:9", "landscape") else ""
+
+
+def job_name(brand, ref, fmt, aspect="vertical"):
+    return f"{safe(brand)}-{safe(ref)}-{safe(fmt)}{_aspect_suffix(aspect)}"
 
 
 def story_path(brand, ref, day=None):
@@ -73,8 +84,9 @@ def sources_path(story):
     return pathlib.Path(story).with_suffix(".sources.json")
 
 
-def render_path(brand, ref, fmt, look, captions, day=None):
-    p = home() / "renders" / safe(brand) / (day or today()) / f"{safe(ref)}-{safe(fmt)}-{safe(look)}-{safe(captions)}.mp4"
+def render_path(brand, ref, fmt, look, captions, day=None, aspect="vertical"):
+    suffix = _aspect_suffix(aspect)
+    p = home() / "renders" / safe(brand) / (day or today()) / f"{safe(ref)}-{safe(fmt)}-{safe(look)}-{safe(captions)}{suffix}.mp4"
     p.parent.mkdir(parents=True, exist_ok=True)
     return p
 

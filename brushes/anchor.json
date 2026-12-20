@@ -1,0 +1,16 @@
+{
+ "type": "anchor",
+ "order": 990,
+ "what": "the code-only studio presenter sign-off: the cached Bob anchor clip behind the sign-off words, with no story text",
+ "use_when": "only the news-anchor format inserts it immediately before the end card; the writer never writes it",
+ "avoid_when": "never written by a writer, never before the hook or after the end, never for crime, incidents or deaths",
+ "pairs_with": ["hook", "end"],
+ "slots": {},
+ "families_deny": [],
+ "min_seconds": 2.0,
+ "min_words": 2,
+ "em": {"fields": [], "kinds": []},
+ "schema": null,
+ "rules": [],
+ "example": {"type": "anchor", "at": "გმადლობთ ყურადღებისთვის.", "code": "anchor"}
+}

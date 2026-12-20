@@ -204,6 +204,10 @@ def caption_slice(captions_dict: dict | None, start_frame: int, end_frame: int, 
         "lineHeight": captions_dict.get("lineHeight"),
         "band": captions_dict.get("band"),
         "pad": captions_dict.get("pad"),
+        "left": captions_dict.get("left"),
+        "right": captions_dict.get("right"),
+        "width": captions_dict.get("width"),
+        "bottom": captions_dict.get("bottom"),
         "keyword": captions_dict.get("keyword"),
         "Notch": captions_dict.get("Notch"),
         "position": captions_dict.get("position"),
@@ -225,7 +229,7 @@ def caption_slice(captions_dict: dict | None, start_frame: int, end_frame: int, 
                 for idx in (p.get("lines") or [])
             ]
             pages.append({**p, "resolved_lines": resolved_lines})
-    return {**meta, "pages": pages}
+    return {**meta, "pages": pages, "lines": all_lines}
 
 
 def _media_digest(scene: dict, work: pathlib.Path | None) -> str | None:
@@ -274,6 +278,9 @@ def _remotion_global_chrome(props: dict) -> dict:
         "previewNote": props.get("previewNote"),
         "nav": nav,
         "ticker": props.get("ticker") if use_ticker else None,
+        "anchor": props.get("anchor"),
+        "profile": props.get("profile"),
+        "aspect": props.get("aspect"),
     }
 
 
@@ -315,6 +322,9 @@ def segment_key(props: dict, scene_index: int, work: pathlib.Path | None = None)
         "chrome": _remotion_global_chrome(props),
         "camera": props.get("camera"),  # one take: a change of one scene moves the path of every cut after it
         "thread": props.get("thread"),  # the film's object runs through every scene
+        "anchor": s.get("anchor"),  # this scene's intro/outro clip (shot, frames, label)
+        "aspect": props.get("aspect"),
+        "profile": props.get("profile"),
     }
     return _sha16(payload)
 

@@ -1,0 +1,38 @@
+# Bob studio set for Veasy anchor studio-v1.
+# Bob coordinates: Z up, +Y toward camera; exported to glTF Y-up by Bob.
+# The anchors stand behind the desk at roughly x=-0.525 / +0.675, z=1.86 (export).
+
+floor = box(8.4, 8.4, 0.08, z0=-0.08) | mat("concrete")
+back_wall = box(8.4, 0.18, 3.6, z0=0) | move(0, -3.78, 0) | mat("plastic")
+back_trim = box(8.4, 0.22, 0.32, z0=0) | move(0, -3.64, 0) | mat("steel")
+monitor_back = box(6.0, 0.10, 2.42, z0=0.76) | move(0, -3.68, 0) | mat("plastic")
+monitors = box(5.50, 0.03, 2.01, z0=0.91) | move(0, -3.59, 0) | mat("glass")
+side_glow_l = box(0.06, 0.05, 2.20, z0=0.82) | move(-3.12, -3.60, 0) | mat("glass")
+side_glow_r = box(0.06, 0.05, 2.20, z0=0.82) | move(3.12, -3.60, 0) | mat("glass")
+
+# 3 x 3 monitor wall frame in front of the emissive screen plane (no text, logos or facts on screen).
+monitor_frame = box(5.86, 0.12, 0.12, z0=0.76) | move(0, -3.55, 0)
+  | add(box(5.86, 0.12, 0.12, z0=2.92) | move(0, -3.55, 0))
+  | add(box(0.12, 0.12, 2.28, z0=0.76) | move(-2.87, -3.55, 0))
+  | add(box(0.12, 0.12, 2.28, z0=0.76) | move(2.87, -3.55, 0))
+  | add(box(0.06, 0.12, 2.13, z0=0.83) | move(-0.927, -3.55, 0))
+  | add(box(0.06, 0.12, 2.13, z0=0.83) | move(0.927, -3.55, 0))
+  | add(box(5.66, 0.12, 0.06, z0=1.54) | move(0, -3.55, 0))
+  | add(box(5.66, 0.12, 0.06, z0=2.23) | move(0, -3.55, 0))
+  | mat("steel")
+
+# Anchor desk: walnut top, charcoal front, brushed trim, quiet cool LED inlay, steel base/plinth.
+# Top is 1.35-1.43 m like a tall TV anchor desk, so it frames the presenters at chest height.
+desk_top = box(2.90, 0.86, 0.08, z0=1.35) | bevel(vertical, 0.03, segs=4) | move(0, -1.54, 0) | mat("walnut")
+desk_panel = box(2.72, 0.12, 1.29, z0=0.06) | bevel(vertical, 0.025, segs=6) | move(0, -1.14, 0) | mat("plastic")
+desk_base = box(2.45, 0.46, 0.08, z0=0) | bevel(vertical, 0.025, segs=3) | move(0, -1.56, 0) | mat("plastic")
+desk_trim = box(2.78, 0.035, 0.045, z0=1.31) | move(0, -1.105, 0) | mat("brushed_steel")
+desk_led = box(2.30, 0.02, 0.035, z0=1.12) | move(0, -1.075, 0) | mat("neon")
+desk_plate = box(0.90, 0.025, 0.085, z0=0.82) | move(0, -1.073, 0) | mat("brushed_steel")
+
+# Low studio riser under the desk; keeps the floor reflections separate from the set.
+riser = box(4.6, 2.2, 0.06, z0=-0.06) | bevel(vertical, 0.02, segs=3) | move(0, -1.62, 0.06) | mat("plastic")
+
+# Bob preview camera matches shot a_monitor_push (glTF [x,y,z] -> Bob [x,-z,y]).
+camera((-0.42, 1.08, 1.80), (-0.42, -1.86, 1.885), fov=29)
+render(size=(540, 960), spp=16)

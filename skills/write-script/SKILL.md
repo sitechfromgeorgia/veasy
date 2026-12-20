@@ -62,11 +62,13 @@ rulebook is `tt_shorts/ka_style.md` (K1-K22 Georgian, N1-N12 news); this is the 
 | `budget` | a segmented breakdown of a budget into 2-4 proportional parts | items [{label, value, share}], total, unit |
 | `figures` | 2-4 number tiles, each its own unit (kit only, no news) | items [{label, value, unit}] |
 | `agree`, `chapter` | rubrics only (`veasy:rubrics`) | code |
+| `anchor` | code-only sign-off before `end`, inserted by `news-anchor`; the writer never writes it | nothing (code) |
 | `sources` | the outlets (from the data) | nothing |
 | `end` | logo, QR, call to action | nothing |
 
 - Charts (`bars`, `chart`, `trend`, `sparkline`, `gauge`, `change`) only with values the articles state, in one unit;
   never a computed difference. `bars`, `chart` values > 0; `gauge` a percent 0-100. Decimals: 1.5 shows as 1,5.
+- `news-anchor`: trigger `--format news-anchor`; code owns the `anchor` scene, phrases, shot and voice; never write them.
 - The brush kit:
   - `share`: only a percent an article writes with the % sign (`N2: ... (share) shows 34% but no source article
     states „34%“`); `value` 34 means 34%. Not for a count (use `stat`).
@@ -83,10 +85,8 @@ rulebook is `tt_shorts/ka_style.md` (K1-K22 Georgian, N1-N12 news); this is the 
   - Copy them word for word from that scene's on-screen text (a stat's or a share's value counts: `"em": "6400"`;
     the kicker never does) and say them in that scene's part of the narration (case endings may differ).
   - One per scene, not on `end` or `sources`. `N11: scene N marks „…“ but ...` names what is missing.
-- Drawings make a film its own: 1-3 scenes get an `"art"`, a line drawing of what that part is about, a different
-  thing each. The writer leaves them to the illustrator (a call of its own after the script); to draw one by hand
-  or fix a failing one, read `veasy:draw`. `draw`: one scene at most, labels allowed, 8 narration words. None for
-  crime, incidents or deaths; a failing drawing is swapped or dropped (`VEASY_WRITER_DRAW=0`: none).
+- Drawings: 1-3 scenes get `"art"` (the illustrator draws or fixes them, `veasy:draw`); `draw`: one scene, 8 words.
+  None for crime, incidents or deaths; a failing drawing is swapped or dropped (`VEASY_WRITER_DRAW=0`: none).
 - `"show"` (optional, on 2-4 scenes): a short English query for a picture behind the scene ("gas pipeline
   repair"); code finds a licensed one, labels and credits it. Never a person, a logo or the event (`veasy:media`).
 - `where`: Georgia gets the real map (`tt_shorts/geo.py`), any other a pin on a grid.
@@ -119,9 +119,7 @@ rulebook is `tt_shorts/ka_style.md` (K1-K22 Georgian, N1-N12 news); this is the 
 The engine's Georgian gate is SiTech's kaeasy plugin.
 - `check` returns kaeasy's blocking findings as `problems`: strict rules as `KE:` and mapped rules under their K number.
   It returns the rest as `warnings`; read them, fix what is right to fix.
-- When the agent runs on Hermes with kaeasy enabled, load `kaeasy:georgian-writing` (and `kaeasy:georgian-speech`
-  for what the voice reads) before writing by hand.
-- After a human or a review corrects a phrase, record it with `ka_learn` so every agent avoids it.
+- On Hermes load `kaeasy:georgian-writing` and `kaeasy:georgian-speech` before writing by hand; record fixes with `ka_learn`.
 
 ## A story of another program
 

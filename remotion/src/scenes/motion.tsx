@@ -3,13 +3,12 @@
 // inside the scene band and left of the like/share rail (low()).
 import React from "react";
 import { Easing, interpolate, useCurrentFrame } from "remotion";
-import { FONT, INK, RAIL_X, SIDE, W } from "../brand";
+import { FONT, HAS_RAIL, INK, RAIL_X, SIDE, W } from "../brand";
 import type { Scene } from "../types";
 import { Mark, marked } from "../marker";
 import { beat, fitSize, Frame, group, In, Kicker, measure, useMotion, useOpening } from "../ui";
 
-const INNER = W - 2 * SIDE; // 952
-const low = (inner: number) => Math.min(inner, RAIL_X - (W - inner) / 2);
+const low = (inner: number) => (HAS_RAIL && RAIL_X !== null ? Math.min(inner, RAIL_X - (W - inner) / 2) : inner);
 const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 const easeOut = Easing.out(Easing.cubic);
 
@@ -46,7 +45,7 @@ const lineSize = (words: string[], size: number, width: number) => {
 
 /** A headline revealed word by word from behind its own mask, then still: lines (1-3) or one text split into them.
  *  Words come in five frames apart (four to six with a director's stagger); the opening is readable at frame 0. */
-export const Kinetic: React.FC<P> = ({ s, inner = INNER }) => {
+export const Kinetic: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const frame = useCurrentFrame();
   const opening = useOpening();
   const m = useMotion();
@@ -108,7 +107,7 @@ const Wheel: React.FC<{ to: number; t: number; spins: number; size: number }> = 
 
 /** A whole number that rolls from zero to its value digit by digit, grouped the Georgian way (6 400), with an
  *  optional prefix, suffix and a label under it. */
-export const Odometer: React.FC<P> = ({ s, inner = INNER }) => {
+export const Odometer: React.FC<P> = ({ s, inner = W - 2 * SIDE }) => {
   const frame = useCurrentFrame();
   const value = Math.max(0, Math.round(s.value ?? 0));
   const width = low(inner);

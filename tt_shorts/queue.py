@@ -186,7 +186,8 @@ def add(brand=None, source=None, ref=None, fmt=None, overrides=None, story=None,
             return _row(old), False
         con.execute("insert into jobs(id,name,brand,source,ref,format,overrides,story,state,priority,created,updated,"
                     "program) values(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (jid, store.job_name(brand, label, fmt), brand, source, str(ref), fmt,
+                    (jid, store.job_name(brand, label, fmt, aspect=(overrides or {}).get("aspect", "vertical")),
+                     brand, source, str(ref), fmt,
                      json.dumps(overrides or {}), str(story) if story else None, "held" if held else "queued", priority, now(), now(),
                      program))
         store.log("queued", job=jid, brand=brand, program=program, source=source, ref=str(ref), format=fmt)
@@ -295,9 +296,11 @@ def process(job, engine="gemini"):
         story = job["story"]
         program = job.get("program") or programs.DEFAULT
         rub = (job["overrides"] or {}).get("rubric")
+        fmt = formats.get(job["format"], **_format_overrides(job["overrides"]))
         if not story:
             w = eng.write_story(job["source"], job["ref"], job["brand"], program=program,
-                                director=(job["overrides"] or {}).get("director"), rubric=rub)
+                                director=(job["overrides"] or {}).get("director"), rubric=rub,
+                                format_name=fmt["name"])
             story = w["story"]
             _set(jid, story=story, state="rendering")
             if w["problems"]:
@@ -306,11 +309,14 @@ def process(job, engine="gemini"):
                 _episode(story, job["brand"], "failed")
                 return get(jid)
         stage = "check"
-        fmt = formats.get(job["format"], **_format_overrides(job["overrides"]))
         side = store.sources_path(story)
         sources = json.loads(side.read_text(encoding="utf-8")) if side.exists() else None
         written = json.loads(pathlib.Path(story).read_text(encoding="utf-8"))
-        problems = eng.check_story(written, sources) + eng._kaeasy_required()
+        from tt_shorts import anchor
+        anchor_requested = fmt.get("anchor", "off") != "off"
+        applied = anchor.apply(written, fmt, brand_name=job["brand"]) if anchor_requested else written
+        ainfo = applied.get("anchor") or {}
+        problems = eng.check_story(applied, sources, fmt=fmt) + eng._kaeasy_required()
         if rub and written.get("rubric") != rub:
             problems.append(f"the job is rubric {rub}, the story {written.get('rubric')!r}: stamp it first "
                             f"(engine rubrics stamp <story> --rubric {rub})")
@@ -324,6 +330,10 @@ def process(job, engine="gemini"):
         director, renderer = (job["overrides"] or {}).get("director"), (job["overrides"] or {}).get("renderer")
         film = eng.film_engine(story, fmt, director, renderer)
         r = eng.render_any(story, fmt, engine, director=director, renderer=renderer)
+        if anchor_requested and not ainfo.get("applied") and ainfo.get("warning"):
+            w = "anchor fallback: " + ainfo["warning"]
+            r = {**r, "warnings": list(r.get("warnings") or []) + ([w] if w not in (r.get("warnings") or []) else [])}
+            store.log("anchor fallback", job=jid, warning=ainfo["warning"])
         failures.record(job["brand"], "render", r["problems"])  # length, the layout probe
         if not r.get("file"):  # a composed film whose checks refused it (network, canvas, the chrome): no video
             _set(jid, state="failed", error_class="layout", error="; ".join(r["problems"][:5]), result=r)
@@ -337,7 +347,12 @@ def process(job, engine="gemini"):
         if engine != "gemini":  # done means ready to publish: a preview voice never is
             q = {**q, "problems": q["problems"] + [f"preview render (engine {engine}): not for publishing; "
                                                    "retry with the gemini voice"]}
-        result = {**r, "qa": q}
+        result = {**r, "qa": q, "aspect": fmt.get("aspect", "vertical")}
+        if "profile" not in result:
+            from tt_shorts import profile as profile_mod
+            result["profile"] = profile_mod.from_format(fmt)
+        if "width" not in result:
+            result["width"], result["height"] = result["profile"]["W"], result["profile"]["H"]
         state = "done" if not q["problems"] else "held"
         error_class, error = (None if state == "done" else "qa"), "; ".join(q["problems"]) or None
         if program != programs.DEFAULT:
@@ -347,9 +362,15 @@ def process(job, engine="gemini"):
                 error = f"program {program} publishes after a review: watch it, then publish (QA passed)"
         result["film_engine"] = film
         if state == "done" and film == "hyperframes":  # the review tier: composed films are watched first
-            why = review_hold(job["brand"], written, fmt)
+            why = review_hold(job["brand"], written, fmt, kind="hyperframes")
             if why:
                 state, error_class, error = "held", "review", why
+                result["review_kind"] = "hyperframes"
+        elif state == "done" and (r.get("anchor") or {}).get("enabled"):
+            why = review_hold(job["brand"], written, fmt, kind="anchor")
+            if why:
+                state, error_class, error = "held", "review", why
+                result["review_kind"] = "anchor"
         _set(jid, state=state, result=result, error=error, error_class=error_class)
         store.log(state, job=jid, file=r["file"], problems=q["problems"])
         if state == "done":  # its drawing passed and went out: the library keeps it for a story whose drawing fails
@@ -373,7 +394,7 @@ def process(job, engine="gemini"):
 
 
 def approved_in_a_row(brand, engine="hyperframes"):
-    """How many of the brand's composed films were approved since its last rejection."""
+    """How many of the brand's films of this review kind were approved since its last rejection."""
     with _conn() as con:
         rows = [r["verdict"] for r in con.execute(
             "select verdict from reviews where brand=? and engine=? order by ts desc, rowid desc", (brand, engine))]
@@ -385,17 +406,31 @@ def approved_in_a_row(brand, engine="hyperframes"):
     return n
 
 
-def review_hold(brand, story, fmt):
-    """Why a composed film that passed QA is held for a person (compose.review_for: the format's or program's
-    `review`, else always), or None when the brand has earned automatic publishing (until:<n>)."""
+def review_hold(brand, story, fmt, kind="hyperframes"):
+    """Why a film that passed QA is held for a person (compose.review_for: the format's or program's `review`,
+    else always), or None when the brand has earned automatic publishing (until:<n>). kind: "hyperframes" (a
+    composed film) or "anchor" (the synthetic studio presenter)."""
     from tt_shorts import compose
-    kind, n, why = compose.review_for(story, fmt)
-    if kind == "always":
-        return f"a composed film is watched before it goes out (review always, {why}): approve or reject it (QA passed)"
-    have = approved_in_a_row(brand)
+    policy, n, why = compose.review_for(story, fmt)
+    who = "a composed film" if kind == "hyperframes" else "an anchor film"
+    count_engine = "hyperframes" if kind == "hyperframes" else "anchor"
+    if policy == "always":
+        return f"{who} is watched before it goes out (review always, {why}): approve or reject it (QA passed)"
+    have = approved_in_a_row(brand, count_engine)
     if have < n:
-        return (f"a composed film is watched until {n} in a row are approved ({why}); {brand} has {have}: approve or "
+        return (f"{who} is watched until {n} in a row are approved ({why}); {brand} has {have}: approve or "
                 "reject it (QA passed)")
+    return None
+
+
+def _review_kind(job):
+    result = (job or {}).get("result") or {}
+    if result.get("review_kind"):
+        return result["review_kind"]
+    if result.get("film_engine") == "hyperframes":
+        return "hyperframes"
+    if (result.get("anchor") or {}).get("enabled"):
+        return "anchor"
     return None
 
 
@@ -406,10 +441,11 @@ def approve(jid):
     if not j or j["state"] != "held":
         raise ValueError(f"job {jid} is not held (state {j and j['state']}): only a held video is approved")
     _set(jid, state="done", error=None, error_class=None)
-    if (j.get("result") or {}).get("film_engine") == "hyperframes":
+    kind = _review_kind(j)
+    if kind:
         with _conn() as con:
             con.execute("insert into reviews(ts, brand, job, engine, verdict) values(?,?,?,?,?)",
-                        (now(), j["brand"], jid, "hyperframes", "approved"))
+                        (now(), j["brand"], jid, kind, "approved"))
     store.log("approved", job=jid)
     if j.get("story"):
         _episode(j["story"], j["brand"], "done")
@@ -422,10 +458,11 @@ def reject(jid, why="rejected in review"):
     if not j or j["state"] != "held":
         raise ValueError(f"job {jid} is not held (state {j and j['state']}): only a held video is rejected")
     _set(jid, state="failed", error_class="rejected", error=why)
-    if (j.get("result") or {}).get("film_engine") == "hyperframes":
+    kind = _review_kind(j)
+    if kind:
         with _conn() as con:
             con.execute("insert into reviews(ts, brand, job, engine, verdict) values(?,?,?,?,?)",
-                        (now(), j["brand"], jid, "hyperframes", "rejected"))
+                        (now(), j["brand"], jid, kind, "rejected"))
     store.log("rejected", job=jid)
     if j.get("story"):
         _episode(j["story"], j["brand"], "failed")
@@ -484,7 +521,9 @@ def _lock():
                 msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
 
 
-STALE_SECONDS = {"writing": 25 * 60, "rendering": 60 * 60}
+# A 60-330 s story takes longer to write and render than a 30 s news Short: a dead worker is reaped after these,
+# and a live long job must never be mistaken for a dead one.
+STALE_SECONDS = {"writing": 60 * 60, "rendering": 3 * 60 * 60}
 
 
 def reap(now_ts=None, stale=None):
@@ -492,7 +531,8 @@ def reap(now_ts=None, stale=None):
 
     A tick killed during a model call or a render leaves the row in `writing`/`rendering` with nothing
     running it, and that phantom row blocks its story for good. `updated` is stamped at the claim, so a
-    row older than the window has no live worker behind it.
+    row older than the window has no live worker behind it. Long stories (60-330 s) get a longer rendering
+    window (STALE_SECONDS: 3 h) so a slow real render is left alone.
     """
     stale = stale or STALE_SECONDS
     t = now_ts if now_ts is not None else dt.datetime.now(dt.timezone.utc).timestamp()

@@ -25,7 +25,7 @@ import time
 from collections import Counter
 from typing import Any, Dict, List, Optional, Tuple, Union
 
-from tt_shorts import brand, catalog, eyes, formats, motion_rules, news_check, plan, probe, props, speech, store, swipe, variety
+from tt_shorts import brand, catalog, eyes, formats, motion_rules, news_check, plan, probe, profile as profile_mod, props, speech, store, swipe, variety
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -1615,6 +1615,9 @@ def audit_story(story: dict[str, Any], fmt_name: str = "news", look: str | None 
         nov_warning = (built_props.get("novelty") or {}).get("warning")
         if nov_warning:
             warnings.append(f"variety novelty: {nov_warning}")
+        anchor_props = built_props.get("anchor") or {}
+        if anchor_props.get("enabled") is False and anchor_props.get("warning"):
+            warnings.append(f"anchor: {anchor_props['warning']}")
 
         for idx, sc in enumerate(story.get("scenes") or []):
             stype = sc.get("type")
@@ -2110,14 +2113,15 @@ def detect(story: dict[str, Any], workdir: str | pathlib.Path) -> dict[str, Any]
         px = synth_pixels(recipe, workdir)
         types = [s.get("type", "scene") for s in story.get("scenes", [])]
         found: list[dict[str, Any]] = []
+        prof = profile_mod.from_format({"aspect": story.get("aspect") or "vertical"})
         if "frames" in px:
-            found += eyes.flash_holds(px["frames"])
+            found += eyes.flash_holds(px["frames"], profile=prof)
         else:
             stills = px["stills"]
             found += eyes.same_picture_twice(eyes.hashes_of_stills(stills))
-            found += eyes.empty_middle(stills, types)
-            found += eyes.no_hero_frame(stills, story)
-            found += eyes.safe_zone_ink(stills, types)
+            found += eyes.empty_middle(stills, types, profile=prof)
+            found += eyes.no_hero_frame(stills, story, profile=prof)
+            found += eyes.safe_zone_ink(stills, types, profile=prof)
         for f in found:
             rules.add(f["rule"])
             (holds if f["hold"] else warnings).append(f"eyes {f['rule']}: {f['detail']}")
@@ -2142,7 +2146,8 @@ def review_cli(story_path: str, rounds: int = 2, format_name: str = "news", look
     if stills:
         folder = pathlib.Path(stills)
         files = sorted(folder.glob("*.png"), key=lambda p: [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", p.name)])
-        px = eyes.check_eyes(story, stills=[str(f) for f in files])
+        prof = profile_mod.from_format({"aspect": story.get("aspect") or "vertical"})
+        px = eyes.check_eyes(story, stills=[str(f) for f in files], profile=prof)
         res["pixel_checks"] = {"stills": len(files), "metrics": px["metrics"]}
         res["holds"] = list(res.get("holds") or []) + px["holds"]
         lines += px["holds"] + px["warnings"]

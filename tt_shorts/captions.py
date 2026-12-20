@@ -29,10 +29,12 @@ from fontTools.ttLib import TTFont
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FONT = ROOT / "assets" / "fonts" / "firago-bold.ed7553cea8.woff2"  # the default; a brand pack names its own 700
 W, RAIL_X = 1080, 940
+CAPTION_LEFT = 140
 BAND = 2 * RAIL_X - W - 32  # 768 px: the caption band, left of the like/share rail
+CAPTION_RIGHT = CAPTION_LEFT + BAND  # 908
 PAD = 26  # the box's side padding
 MAX_W = BAND - 2 * PAD  # 716 px of text per line
-CAPTION_BOTTOM = 1552  # the captions end here (the safe zone)
+CAPTION_BOTTOM = 1552  # the captions end here (the safe zone; profile bottom coordinate)
 SIZES = {"page": 60, "roll": 58, "keyword": 60}
 DESIGNS = tuple(SIZES)
 KEY_KINDS = ("em", "number", "name")  # a page's keyword, in this order of preference
@@ -62,12 +64,24 @@ def width(text, size, font=None):
     return sum(hmtx[cmap.get(ord(c), ".notdef")][0] for c in text) * size / upm
 
 
-def font_size(words, design, font=None):
+def _geom(profile=None):
+    """(max text width, caption bottom, left, right, band width) for a layout profile; vertical defaults exactly."""
+    if not profile:
+        return MAX_W, CAPTION_BOTTOM, CAPTION_LEFT, CAPTION_RIGHT, BAND
+    left = int(profile.get("CAPTION_LEFT", CAPTION_LEFT))
+    right = int(profile.get("CAPTION_RIGHT", CAPTION_RIGHT))
+    band = max(0, right - left)
+    bottom = int(profile.get("CAPTION_BOTTOM", CAPTION_BOTTOM))
+    return max(0, band - 2 * PAD), bottom, left, right, band
+
+
+def font_size(words, design, font=None, profile=None):
     """One size for the whole video: the design's size, smaller only if a single word would not fit a line."""
+    max_w = _geom(profile)[0]
     size = SIZES[design]
     longest = max((width(w["text"], 100, font) for w in words), default=0)
     if longest:
-        size = min(size, int(100 * MAX_W / longest))
+        size = min(size, int(100 * max_w / longest))
     return max(MIN_SIZE, size - size % 2)
 
 
@@ -75,19 +89,20 @@ def _ends_sentence(text):
     return text.rstrip("»\"'").endswith(SENTENCE_END)
 
 
-def lines(words, size, font=None):
-    """Greedy lines filled to MAX_W at `size`; a pause or a sentence end closes the line."""
+def lines(words, size, font=None, profile=None):
+    """Greedy lines filled to the profile's text width at `size`; a pause or a sentence end closes the line."""
+    max_w = _geom(profile)[0]
     out, cur = [], []
     for i, w in enumerate(words):
         if cur:
             gap = w["start"] - cur[-1]["end"]
-            too_wide = width(" ".join(x["text"] for x in cur + [w]), size, font) > MAX_W
+            too_wide = width(" ".join(x["text"] for x in cur + [w]), size, font) > max_w
             if too_wide or gap >= PAUSE or _ends_sentence(cur[-1]["text"]):
                 carry = []
                 # a bare number or a short connective at a width break moves down with the word it belongs to
                 tail = cur[-1]["text"]
                 if too_wide and len(cur) > 1 and (tail in HANG or tail.isdigit()):
-                    if width(" ".join(x["text"] for x in [cur[-1], w]), size, font) <= MAX_W:
+                    if width(" ".join(x["text"] for x in [cur[-1], w]), size, font) <= max_w:
                         carry = [cur.pop()]
                 out.append(cur)
                 cur = carry
@@ -97,15 +112,16 @@ def lines(words, size, font=None):
     return out
 
 
-def _merge_short_lines(ls, size, min_s, font=None):
+def _merge_short_lines(ls, size, min_s, font=None, profile=None):
     """A line on screen for less than min_s joins its neighbour when they still fit one line together."""
+    max_w = _geom(profile)[0]
     changed = True
     while changed:
         changed = False
         for i in range(len(ls) - 1):
             dur = ls[i + 1][0]["start"] - ls[i][0]["start"]
             joined = ls[i] + ls[i + 1]
-            if dur < min_s and width(" ".join(x["text"] for x in joined), size, font) <= MAX_W:
+            if dur < min_s and width(" ".join(x["text"] for x in joined), size, font) <= max_w:
                 ls[i:i + 2] = [joined]
                 changed = True
                 break
@@ -216,32 +232,35 @@ def _named(name, said):
     return n >= max(5, min(len(name), len(said)) - 3)
 
 
-def reach(layout):
+def reach(layout, profile=None):
     """The highest y, in frame px, that a layout's caption text reaches: what stands on a scene's foot (a vignette)
-    stays above it. The page and keyword boxes hold two lines and start at about the scene band's end (1380); the
-    roll box holds three rows, and its upper, fading row stands about 65 px inside the scene band (Captions.tsx)."""
+    stays above it. Uses the layout profile's caption bottom (vertical 1552, horizontal 920)."""
     size = layout.get("size") or SIZES.get(layout.get("design"), 60)
     lh = layout.get("lineHeight") or LINE_HEIGHT
+    if profile is None and layout.get("bottom") is not None:
+        profile = {"CAPTION_BOTTOM": layout["bottom"]}
+    bottom = _geom(profile)[1]
     if layout.get("design") == "roll":
         row = size * lh + 10
         box = 3 * row + 24
-        return round(CAPTION_BOTTOM - box + box / 2 - row / 2 - 0.78 * row)
-    return round(CAPTION_BOTTOM - (2 * size * lh + 28))
+        return round(bottom - box + box / 2 - row / 2 - 0.78 * row)
+    return round(bottom - (2 * size * lh + 28))
 
 
-def layout(words, design="page", end=None, font=None, keys=None, style="underline"):
-    """-> props["captions"]: {design, size, lineHeight, box, lines:[{start, words}], pages:[{start, end, lines}]}.
-    `end` is the video's last second (the last page stays until TAIL after its last word, at most to `end`).
-    `font` is the woff2 the captions are drawn in (the brand pack's bold; default FiraGO Bold).
-    keyword design: `keys` are the story's candidates (candidates()), `style` the pack's keyword style; each page
-    may get "key" {line (index into lines), from, to (word indices in that line), kind}, and the layout "keyword":
-    the style."""
+def layout(words, design="page", end=None, font=None, keys=None, style="underline", profile=None):
+    """-> props["captions"]: {design, size, lineHeight, band, pad, left/right/width/bottom,
+    lines:[{start, words}], pages:[{start, end, lines}]}. `profile`: a layout profile dict (captions.py vertical
+    defaults exactly; horizontal uses its own bands and bottom). Remotion reads left/right/width and bottom (y of
+    the caption box bottom) when present, else the active profile."""
+    max_w, bottom, left, right, band = _geom(profile)
+    box = {"left": left, "right": right, "width": band, "bottom": bottom}
     if not words:
-        return {"design": design, "size": SIZES[design], "lineHeight": LINE_HEIGHT, "lines": [], "pages": []}
-    size = font_size(words, design, font)
-    ls = lines(words, size, font)
+        return {"design": design, "size": SIZES[design], "lineHeight": LINE_HEIGHT,
+                **box, "lines": [], "pages": []}
+    size = font_size(words, design, font, profile)
+    ls = lines(words, size, font, profile)
     if design == "roll":
-        ls = _merge_short_lines(ls, size, MIN_LINE, font)
+        ls = _merge_short_lines(ls, size, MIN_LINE, font, profile)
     pg = pages(ls) if design in ("page", "keyword") else [[l] for l in ls]
     index = {id(l): k for k, l in enumerate(ls)}
     out_pages = []
@@ -262,7 +281,8 @@ def layout(words, design="page", end=None, font=None, keys=None, style="underlin
         "design": design,
         "size": size,
         "lineHeight": LINE_HEIGHT,
-        "band": BAND,
+        **box,
+        "band": band,
         "pad": PAD,
         "lines": [{"start": round(max(0.0, l[0]["start"] - LEAD), 3), "words": [_word(w) for w in l]} for l in ls],
         "pages": out_pages,
@@ -272,17 +292,21 @@ def layout(words, design="page", end=None, font=None, keys=None, style="underlin
     return out
 
 
-def problems(cap, words, font=None):
+def problems(cap, words, font=None, profile=None):
     """What the jitter tests check, as messages (empty when the layout is sound)."""
     out = []
     size = cap["size"]
+    if profile is None and ("left" in cap or "right" in cap or "bottom" in cap):
+        profile = {"CAPTION_LEFT": cap.get("left", CAPTION_LEFT), "CAPTION_RIGHT": cap.get("right", CAPTION_RIGHT),
+                   "CAPTION_BOTTOM": cap.get("bottom", CAPTION_BOTTOM)}
+    max_w, bottom, left, right, band = _geom(profile)
     flat = [w["text"] for l in cap["lines"] for w in l["words"]]
     if flat != [w["text"] for w in words]:
         out.append("words are missing, repeated or out of order")
     for l in cap["lines"]:
         text = " ".join(w["text"] for w in l["words"])
-        if width(text, size, font) > MAX_W + 0.5:
-            out.append(f"line wider than {MAX_W}px: {text}")
+        if width(text, size, font) > max_w + 0.5:
+            out.append(f"line wider than {max_w}px: {text}")
     ps = cap["pages"]
     for a, b in zip(ps, ps[1:]):
         if b["start"] < a["start"]:
@@ -299,6 +323,6 @@ def problems(cap, words, font=None):
             out.append(f"page at {p['start']}s: its keyword is not inside one of its lines")
             continue
         text = " ".join(w["text"] for w in cap["lines"][k["line"]]["words"])
-        if width(text, size, font) + 2 * KEY_PAD > MAX_W + 2 * PAD:
+        if width(text, size, font) + 2 * KEY_PAD > max_w + 2 * PAD:
             out.append(f"page at {p['start']}s: the keyword's block reaches past the box")
     return out

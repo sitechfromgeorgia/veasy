@@ -1,0 +1,190 @@
+{
+  "id": "studio-v1",
+  "renderer": {
+    "engine": "three.js r187 (headless Chrome WebGL / SwiftShader) + Bob 0.1.10 studio set + ffmpeg zoompan",
+    "scripts": "anchor/studio3d/render.mjs, anchor/studio3d/scene.html, anchor/studio3d/bob-studio.pipe",
+    "three": "0.187.0",
+    "puppeteer_core": "24.43.1",
+    "browser": "Chrome/159.0.8154.110",
+    "ffmpeg": "9.0.1-full_build",
+    "note": "Studio set modeled and exported with Bob (bob-studio.pipe -> bob-studio.glb); presenters, lighting, mouth overlay and loop bake use Three.js + ffmpeg."
+  },
+  "bob": {
+    "version": "0.1.10",
+    "commit": "n/a",
+    "licence": "project-authored Bob studio set; Grab3D anchors CC0 1.0",
+    "script_sha256": "ec5428ab077ec5f8e1a3605bae0bb36867e5e275fde45fa6a3c98639656c83e3",
+    "scene_html_sha256": "52a4067a3b82f01f470e2584b3d1c4fb672a13a6fa093a9f48714163651247c8",
+    "studio_pipe_sha256": "fe2573870383bdef5bea89d45e91be0a41cd37da8df121bad55e56b8042ebf26",
+    "studio_glb_sha256": "d4de62d075945a610c272a322e49af31f69fdc5498b7ee42900b36e0cc50b41b"
+  },
+  "created": "2026-12-20",
+  "anchors": {
+    "a": {
+      "label": "წამყვანი A",
+      "voice": "anchor"
+    },
+    "b": {
+      "label": "წამყვანი B",
+      "voice": "clear"
+    }
+  },
+  "shots": [
+    {
+      "id": "a_monitor_push",
+      "anchor": "a",
+      "studio": "monitor_wall",
+      "camera": "push_in",
+      "aspect": "vertical",
+      "width": 1080,
+      "height": 1920,
+      "fps": 30,
+      "frames": 60,
+      "states": {
+        "closed": "vertical/a_monitor_push/closed.mp4",
+        "mid": "vertical/a_monitor_push/mid.mp4",
+        "open": "vertical/a_monitor_push/open.mp4"
+      },
+      "poster": "vertical/a_monitor_push/poster.png",
+      "screen_quad": null
+    },
+    {
+      "id": "a_desk_pan",
+      "anchor": "a",
+      "studio": "desk_a",
+      "camera": "pan",
+      "aspect": "vertical",
+      "width": 1080,
+      "height": 1920,
+      "fps": 30,
+      "frames": 60,
+      "states": {
+        "closed": "vertical/a_desk_pan/closed.mp4",
+        "mid": "vertical/a_desk_pan/mid.mp4",
+        "open": "vertical/a_desk_pan/open.mp4"
+      },
+      "poster": "vertical/a_desk_pan/poster.png",
+      "screen_quad": null
+    },
+    {
+      "id": "b_monitor_pan",
+      "anchor": "b",
+      "studio": "monitor_wall",
+      "camera": "pan",
+      "aspect": "vertical",
+      "width": 1080,
+      "height": 1920,
+      "fps": 30,
+      "frames": 60,
+      "states": {
+        "closed": "vertical/b_monitor_pan/closed.mp4",
+        "mid": "vertical/b_monitor_pan/mid.mp4",
+        "open": "vertical/b_monitor_pan/open.mp4"
+      },
+      "poster": "vertical/b_monitor_pan/poster.png",
+      "screen_quad": null
+    },
+    {
+      "id": "b_desk_static",
+      "anchor": "b",
+      "studio": "desk_a",
+      "camera": "static",
+      "aspect": "vertical",
+      "width": 1080,
+      "height": 1920,
+      "fps": 30,
+      "frames": 60,
+      "states": {
+        "closed": "vertical/b_desk_static/closed.mp4",
+        "mid": "vertical/b_desk_static/mid.mp4",
+        "open": "vertical/b_desk_static/open.mp4"
+      },
+      "poster": "vertical/b_desk_static/poster.png",
+      "screen_quad": null
+    }
+  ],
+  "files": [
+    {
+      "name": "vertical/a_desk_pan/closed.mp4",
+      "sha256": "7b0e4799ab3a026317d2209bc712339b2fe8311e5e24917f407e52d1e7dfbdbd",
+      "bytes": 178454
+    },
+    {
+      "name": "vertical/a_desk_pan/mid.mp4",
+      "sha256": "dd6794edbf2c1cec5d0d6b098d2cf56fccef1b30f11d6091ebcb9da8f2d555eb",
+      "bytes": 178180
+    },
+    {
+      "name": "vertical/a_desk_pan/open.mp4",
+      "sha256": "2becf4d1860b5df41d688735b5b00a1cb4ec770235c51d0bdbe2435155c9e99a",
+      "bytes": 178647
+    },
+    {
+      "name": "vertical/a_desk_pan/poster.png",
+      "sha256": "21ccae4276b35d62c9590d420af6bf6f64ee877069666ec48bbb3374ef3b7f52",
+      "bytes": 1521377
+    },
+    {
+      "name": "vertical/a_monitor_push/closed.mp4",
+      "sha256": "431b39c84e336a9bc8c51ec904865c9673be23b1e63b591ac7c91b25d9140a3f",
+      "bytes": 418211
+    },
+    {
+      "name": "vertical/a_monitor_push/mid.mp4",
+      "sha256": "b705ae80e66f623537f5d632bc64278ec08bdbbf267007bf60b134eb4718cdcd",
+      "bytes": 417108
+    },
+    {
+      "name": "vertical/a_monitor_push/open.mp4",
+      "sha256": "e5604a1b6629e397c5b48d1c4aeae33c6a8533b499ca883928c21fda7dddc80f",
+      "bytes": 417899
+    },
+    {
+      "name": "vertical/a_monitor_push/poster.png",
+      "sha256": "e48c7f13b71b59a21b1edf1735d365578401a794e25f9630c62f2140d1db560b",
+      "bytes": 1783300
+    },
+    {
+      "name": "vertical/b_desk_static/closed.mp4",
+      "sha256": "2ab05f7f94d1f2bba31d1b936fd788da8413b5e5c1ae6ca48c5540815464615c",
+      "bytes": 409693
+    },
+    {
+      "name": "vertical/b_desk_static/mid.mp4",
+      "sha256": "d89bb88765f7479d39f0c3d556da0dee0d1f60db958202624184105f3c3b0969",
+      "bytes": 409217
+    },
+    {
+      "name": "vertical/b_desk_static/open.mp4",
+      "sha256": "557cbbb03bafb60e51daba0b308c0e56356e8ac9a85ca233f32218fbf7769d6d",
+      "bytes": 408929
+    },
+    {
+      "name": "vertical/b_desk_static/poster.png",
+      "sha256": "94dc2465c4b4686673b433de882137ed63d2a2994a8b8acc24f01adfe8d2c4d9",
+      "bytes": 2036107
+    },
+    {
+      "name": "vertical/b_monitor_pan/closed.mp4",
+      "sha256": "35e1766ebd09d02e8d9c6abdc72bd4e586ca6a7063809acbdc6bd657ff3891e4",
+      "bytes": 213160
+    },
+    {
+      "name": "vertical/b_monitor_pan/mid.mp4",
+      "sha256": "376cd5ab1fea62ad4afa36eb8c193c0978951abe9e14533d51a1634e651be82a",
+      "bytes": 212884
+    },
+    {
+      "name": "vertical/b_monitor_pan/open.mp4",
+      "sha256": "834612c6a12f589538ada2f1a337421cbaee96779ce764d5c1120e8cf17ae924",
+      "bytes": 212451
+    },
+    {
+      "name": "vertical/b_monitor_pan/poster.png",
+      "sha256": "69cf1a2718b88aae31d8e3729feaaea170b388f8475be3205b369fdea1d5db6d",
+      "bytes": 1832117
+    }
+  ],
+  "licence": "CC0 1.0 (Grab3D anchors); Bob studio set authored for Veasy",
+  "credit": "\"Business Woman\" and \"Businessman\" by Grab3D, CC0 1.0 (AI-assisted base mesh/textures, disclosed); studio set authored with Bob 0.1.10"
+}

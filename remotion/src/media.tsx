@@ -13,13 +13,13 @@
 // components (brand.ts live bindings).
 import React from "react";
 import { Img, interpolate, Loop, OffthreadVideo, staticFile, useCurrentFrame } from "remotion";
-import { alpha, CANVAS, FONT, LINE_STRONG, MUTED, PANEL, RADIUS, SCENE_TOP, SIDE, W } from "./brand";
+import { alpha, CANVAS, FONT, LINE_STRONG, MUTED, PANEL, RADIUS, SIDE, W } from "./brand";
 import type { MediaProps, Scene } from "./types";
 import { useTheme } from "./ui";
 
 const CARD_PAD = 48; // NewsShort.tsx: the card's inner padding (the Frame sits inside it)
 const CARD_FOOT = 120; // NewsShort.tsx: the card's footer band, below the Frame
-const TOP = 212; // just under the header's progress rule (y 204-208)
+const ABOVE_BAND = 36; // just under the header's progress rule (SCENE_TOP - 44 + 8); vertical: 212
 export const CREDIT_ROW = 52; // the label and credit row at the bottom of a Frame with a picture
 const SCRIM = 0.72; // the canvas over the picture: ink text on it keeps a contrast of about 7:1
 
@@ -44,7 +44,7 @@ export const SceneMedia: React.FC<{ s: Scene }> = ({ s }) => {
   const base = cards ? PANEL : CANVAS;
   const box: React.CSSProperties = cards
     ? { left: -CARD_PAD, right: -CARD_PAD, top: -CARD_PAD, bottom: -(CARD_FOOT - 40 - 64), borderRadius: `${RADIUS}px ${RADIUS}px 0 0` }
-    : { left: -SIDE, width: W, top: TOP - SCENE_TOP, bottom: 0 };
+    : { left: -SIDE, width: W, top: -ABOVE_BAND, bottom: 0 };
   const fade = cards
     ? `linear-gradient(to bottom, ${alpha(base, 0)} 70%, ${alpha(base, 1)} 100%)`
     : `linear-gradient(to bottom, ${alpha(base, 1)} 0px, ${alpha(base, 0)} 72px, ${alpha(base, 0)} calc(100% - 200px), ${alpha(base, 1)} 100%)`;
