@@ -40,19 +40,14 @@ format choice. The map itself needs no format key; see `veasy:write-script`.)
 `formats/story.json` is the `story` program's (18-45 s, the culture music bed, engine hyperframes).
 `engine options` → `film_engines` lists who sets which engine.
 
-Horizontal: `--aspect horizontal` on render/still/plan/probe/qa/steer or `queue add --aspect horizontal` (format key
-`aspect`, profiles in `tt_shorts/profile.py`; default `vertical`). `engine still <story> --aspect horizontal` is the
-free look at the 16:9 frame; vertical paths, timings and captions are unchanged. The cached `studio-v1` anchor shots
-are vertical only: `news-anchor --aspect horizontal` falls back to plain news with a warning (no cropped clip) until a
-16:9 anchor pack is baked.
+Horizontal: `--aspect horizontal` (render/still/plan/probe/qa/steer, `queue add`) uses `tt_shorts/profile.py`;
+`engine still <story> --aspect horizontal` previews 16:9. `news-anchor --aspect horizontal` falls back to plain news
+with a warning until a 16:9 pack exists.
 
-`news-anchor` (`formats/news-anchor.json`): the one trigger for a studio-anchor news video (`--format news-anchor`,
-or `queue add --format news-anchor`; brand `tbilisi-today`). Its window is 18-330 s; the writer aims 60-180 s unless
-`--length <seconds>` names a target. The writer never writes the `anchor` scene or anchor phrases; code inserts them
-and picks a shot/voice via `variety`/`anchor`; anchor loops cycle over long scenes. The default `news` format and
-program are unchanged (anchor off). `engine doctor` reports the pack present/absent. The cached `studio-v1` pack's
-studio set is modeled/exported with Bob 0.1.10 (`anchor/studio3d/bob-studio.pipe`), with refined Grab3D CC0
-presenters and a 1080p Three.js + ffmpeg bake.
+`news-anchor` (`formats/news-anchor.json`; brand `tbilisi-today`): triggers the studio anchor (18-330 s; writer aims
+60-180 s unless `--length` sets one); code owns the `anchor` scene/phrases/shot/voice and long scenes cycle cached
+loops. `engine doctor` shows the pack. `studio-v1` is a Bob 0.1.10 studio set with refined Grab3D CC0 presenters,
+baked in 1080p with Three.js + ffmpeg.
 
 Built-in: `news` (all defaults) and `news-roll` (roll captions); `formats/explainer.json` (25-45 s) is the
 default of the explainer and law programs; `formats/number.json` (20-25 s) is the rubric „დღის ციფრი“'s and
