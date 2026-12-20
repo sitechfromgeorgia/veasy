@@ -100,14 +100,15 @@ class LongSpeechAndWriter(unittest.TestCase):
         self.assertGreater(writer.token_budget(330), writer.token_budget(180))
 
     def test_writer_uses_the_long_budget_and_prompt(self):
-        answer = json.dumps({"narration": "ერთი ორი", "scenes": []}, ensure_ascii=False)
+        answer = json.dumps(json.loads(FIXTURE.read_text(encoding="utf-8")), ensure_ascii=False)
         calls = []
 
         def fake_call(prompt, model=None, max_tokens=1800):
             calls.append({"prompt": prompt, "max_tokens": max_tokens})
             return answer
         with mock.patch.object(writer, "_call", side_effect=fake_call), \
-                mock.patch.object(writer.kaeasy, "prompt_block", return_value=""):
+                mock.patch.object(writer.kaeasy, "prompt_block", return_value=""), \
+                mock.patch.object(writer.illustrator, "on", return_value=False):
             writer.write({"headline": "h"}, ["text"], format_name="news-anchor", target_seconds=120,
                          repairs=0, run_checks=lambda s, a, c: [])
         self.assertGreater(calls[0]["max_tokens"], 1800)
