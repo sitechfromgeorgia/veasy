@@ -21,9 +21,11 @@ What is read, all of it already public (read-only D1 through the shim, plus the 
     posts          titles the Telegram and Facebook news lanes posted (their state files)
     video / cards  today's and yesterday's corpus records of kind caption, reel and card
 
-Budget: at most `TT_HOURLY_MAX_CALLS` agy calls per run (default 2) and `TT_HOURLY_DAY_CALLS` per Tbilisi day
-(default 30), one call per 24k characters, the same chunk the daily run uses. Texts beyond the budget stay unseen
-and are read next hour. agy only: this lane never falls back to the writer model. When agy is down the run says
+Budget: a call is made for a full page (`FULL_PAGE` characters) or when something has waited `MAX_WAIT_H` hours. The model thinks
+about as long over eight thousand characters as over twenty-four: on 2026-12-26 the 17 readings of a day, put together into 6
+pages, gave 12 of the same 13 corrections for half of the tokens. At most `TT_HOURLY_MAX_CALLS` agy calls per run (default 2) and
+`TT_HOURLY_DAY_CALLS` per Tbilisi day (default 30), one call per 24k characters, the same chunk the daily run uses. Texts beyond the
+budget stay unseen and are read next hour. agy only: this lane never falls back to the writer model. When agy is down the run says
 so, counts a failed run, leaves the watermark where it was and exits 0, so the next hour retries and nothing
 upstream waits for it.
 
@@ -47,6 +49,8 @@ from tt_shorts import corpus  # noqa: E402
 TBILISI = dt.timezone(dt.timedelta(hours=4))
 STATE = corpus.CORPUS / "hourly_state.json"
 CHUNK_CHARS = 24000
+FULL_PAGE = int(os.environ.get("TT_HOURLY_FULL_PAGE", 18000))
+MAX_WAIT_H = float(os.environ.get("TT_HOURLY_MAX_WAIT_H", 4))
 PER_RECORD = 1200
 MIN_TEXT = 20
 KEEP_DAYS = 4
@@ -96,10 +100,10 @@ def load_state(path: pathlib.Path | None = None) -> dict:
     return st
 
 
-def save_state(st: dict, path: pathlib.Path | None = None) -> None:
+def save_state(st: dict, path: pathlib.Path | None = None, now: dt.datetime | None = None) -> None:
     p = path or STATE
     p.parent.mkdir(parents=True, exist_ok=True)
-    cutoff = (_now() - dt.timedelta(days=KEEP_DAYS)).astimezone(TBILISI).strftime("%Y-%m-%d")
+    cutoff = ((now or _now()) - dt.timedelta(days=KEEP_DAYS)).astimezone(TBILISI).strftime("%Y-%m-%d")
     st["seen"] = {k: d for k, d in st["seen"].items() if d >= cutoff}
     st["calls"] = {d: n for d, n in st["calls"].items() if d >= cutoff}
     tmp = p.with_name(f".{p.name}.{os.getpid()}.tmp")
@@ -228,6 +232,13 @@ def chunks_of(records: list[dict], size: int = CHUNK_CHARS) -> list[list[dict]]:
     return out
 
 
+def worth_reading(parts: list[list[dict]], waited_h: float) -> list[list[dict]]:
+    """The pages to read now: the full ones, and the last, unfilled one only when the oldest text on it has waited long enough."""
+    if not parts or waited_h >= MAX_WAIT_H or sum(min(len(r["text"]), PER_RECORD) for r in parts[-1]) >= FULL_PAGE:
+        return parts
+    return parts[:-1]
+
+
 def _ask(prompt: str, model: str | None) -> str:
     from ops import corpus_review
     from tt_shorts import reader
@@ -244,6 +255,9 @@ def run(since: str | None = None, dry: bool = False, max_calls: int | None = Non
     max_calls = int(max_calls if max_calls is not None else os.environ.get("TT_HOURLY_MAX_CALLS", 2))
     day_cap = int(os.environ.get("TT_HOURLY_DAY_CALLS", 30))
     today = _day(now)
+    # Everything up to the watermark was read, so no text has waited longer than this. A window named by hand and a first run are read at once.
+    waited = MAX_WAIT_H if since or not st["watermark"] else \
+        (now - dt.datetime.strptime(st["watermark"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)).total_seconds() / 3600
     since = since or st["watermark"] or _iso(now - dt.timedelta(hours=1))
     # Re-read a little before the watermark: a row can be written after its timestamp. The keys already read
     # make the overlap free.
@@ -268,6 +282,9 @@ def run(since: str | None = None, dry: bool = False, max_calls: int | None = Non
         return rep
     parts = chunks_of(fresh)
     rep["chunks"] = len(parts)
+    parts = worth_reading(parts, waited)
+    if fresh and not parts:
+        rep["agy"] = f"waiting for a full page: {rep['chars']} of {FULL_PAGE} characters, {waited:.0f} of {MAX_WAIT_H:g} h"
     if dry:
         rep["would_call"] = min(len(parts), max_calls, max(0, day_cap - st["calls"].get(today, 0)))
         rep["sample"] = [f"{r['kind']}/{r['surface']} {r['ref']}: {r['text'][:60]}" for r in fresh[:5]]
@@ -323,7 +340,7 @@ def run(since: str | None = None, dry: bool = False, max_calls: int | None = Non
                            "held": len(v.get("held") or []), "promoted": len(out.get("promoted") or [])}
         except Exception as e:  # noqa: BLE001
             rep["tick"] = f"failed: {type(e).__name__}: {str(e)[:100]}"
-    save_state(st, state_path)
+    save_state(st, state_path, now)
     _count(rep)
     return rep
 

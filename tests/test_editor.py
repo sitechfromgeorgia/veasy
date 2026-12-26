@@ -111,10 +111,11 @@ class Numbers(unittest.TestCase):
 
 class Final(unittest.TestCase):
     def run_final(self, answers, judge=lambda s: []):
-        prompts = []
+        prompts, self.readers = [], []
 
-        def ask(prompt):
+        def ask(prompt, model=None):
             prompts.append(prompt)
+            self.readers.append(model)
             return answers[min(len(prompts), len(answers)) - 1], "gemini-4-neon-high"
         with mock.patch.object(editor, "ask", side_effect=ask), mock.patch.object(editor, "_log"):
             got = editor.final(story(), ARTICLES, judge=judge, tidy=lambda s: None, ctx=CTX)
@@ -130,6 +131,9 @@ class Final(unittest.TestCase):
         self.assertIn("E2: the edit dropped numbers from the narration: 000", prompts[1])
         self.assertIn("დაეუფლა", edited["narration"])
         self.assertEqual(notes[0]["right"], "დაეუფლა")
+        # the everyday reader first, the harder one only for what the checks refused (2026-12-26: high took half of the week)
+        self.assertEqual(self.readers, [None, proofread.HARD_MODEL])
+        self.assertEqual((proofread.agy_models(None)[0], proofread.HARD_MODEL), ("gemini-4-neon-medium", "gemini-4-neon-high"))
 
     def test_the_writer_checks_judge_the_edit_too(self):
         verdicts = iter([["N15: scene 0 (hook) repeats its kicker"], []])

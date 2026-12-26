@@ -165,13 +165,13 @@ def _answered(answer: str) -> dict | None:
     return None
 
 
-def ask(prompt: str) -> tuple[dict, str]:
-    """The first usable agy answer over proofread.agy_models(), bounded like proofread.findings (TRIES per model,
+def ask(prompt: str, model: str | None = None) -> tuple[dict, str]:
+    """The first usable agy answer over proofread.agy_models(model), bounded like proofread.findings (TRIES per model,
     BACKOFF, BUDGET); a model whose quota is spent is left at once. Raises proofread.Unavailable."""
     from tt_shorts import reader
     tried: list[str] = []
     started = proofread._clock()
-    for m in proofread.agy_models(None):
+    for m in proofread.agy_models(model):
         for attempt in range(TRIES):
             if attempt:
                 pause = proofread.BACKOFF * 2 ** (attempt - 1)
@@ -386,7 +386,7 @@ def final(story: dict, articles: list[str], *, judge, tidy, ctx: dict) -> tuple[
     candidate, notes, model, history = story, [], "", []
     for round_ in range(RETRY_ROUNDS + 1):
         prompt, old_sents, items = build_prompt(story, articles, problems)
-        data, model = ask(prompt)
+        data, model = ask(prompt, proofread.HARD_MODEL if problems else None)  # the harder reader only where the first one failed
         edited, shape = apply(story, data, old_sents, items)
         if edited is None:
             problems = shape

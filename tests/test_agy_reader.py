@@ -60,6 +60,30 @@ class AgyEnvironment(unittest.TestCase):
             self.assertEqual(json.loads(reader._agy("p", model="m", schema=proofread.SCHEMA)), {"findings": []})
             self.assertEqual(reader.last_error(), "")
 
+    def test_a_structured_question_goes_to_an_agent_without_tools(self):
+        """2026-12-26: the default agent sent 13,400 tokens of tool descriptions with every script and stood before a shell."""
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"HOME": home}):
+            run = mock.Mock(return_value=completed(json.dumps({"structured_output": {"findings": []}})))
+            fake = tempfile.NamedTemporaryFile(suffix="-agy")
+            os.chmod(fake.name, 0o755)
+            with mock.patch.object(reader, "AGY", fake.name), mock.patch("subprocess.run", run):
+                reader._agy("p", model="m", schema=proofread.SCHEMA)
+                cmd = run.call_args[0][0]
+                self.assertEqual(cmd[cmd.index("--agent") + 1], "reader")
+                self.assertNotIn("--dangerously-skip-permissions", cmd)
+                agent = os.path.join(home, ".gemini/config/agents/reader/agent.md")
+                with open(agent, encoding="utf-8") as f:
+                    self.assertEqual(f.read(), reader.AGENT_TEXT)
+                self.assertIn("tools: [finish]\nexcludeDefaultComponents: true\n", reader.AGENT_TEXT)
+                with open(agent, "w", encoding="utf-8") as f:  # somebody's edit does not stay: agy would read with tools again
+                    f.write("---\nname: reader\n---\n")
+                reader._agy("p", model="m", schema=proofread.SCHEMA)
+                with open(agent, encoding="utf-8") as f:
+                    self.assertEqual(f.read(), reader.AGENT_TEXT)
+                self.assertEqual(os.listdir(os.path.dirname(agent)), ["agent.md"])
+        blocked = tempfile.NamedTemporaryFile()  # a home that is a file: the agent cannot be written, the call still runs
+        self.assertEqual(reader._agent({"HOME": blocked.name}), ["--dangerously-skip-permissions"])
+
     def _agy(self, proc=None, exc=None, **kw):
         fake = tempfile.NamedTemporaryFile(suffix="-agy")
         os.chmod(fake.name, 0o755)

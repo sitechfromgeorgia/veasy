@@ -14,7 +14,7 @@ Design rules:
 - The reader is Antigravity (`agy`), never the writer. Until 2026-12-15 the writer's own model id was passed
   on to `agy --model`; agy logged "not recognized as a known model" 142 + 16 times, `reader.ask` fell back
   to the writer, and the "proofread" was the writer reading its own text (audit P0-1). Now the model is an
-  agy id (`gemini-4-neon-high`, then `claude-sonnet-5-5-high`, both in `agy models`), the call is one
+  agy id (`gemini-4-neon-medium`, then `claude-sonnet-5-5-high`, both in `agy models`), the call is one
   structured turn, and when no agy answered the story is HELD: `Unavailable` is raised, never `[]`.
 - The check is deterministic in shape: a JSON array we validate, never prose we interpret.
 - A finding is only blocking when it names a span that exists in the text. A hallucinated finding about
@@ -31,7 +31,11 @@ import sys
 import time
 
 # agy model ids, as `agy models` lists them (checked 2026-12-15). The second is a separate quota from the first.
-MODEL = os.environ.get("TT_PROOFREAD_MODEL") or "gemini-4-neon-high"
+# Medium since 2026-12-26: on ten scripts of that week it made the same corrections as high for 7,600 tokens of answer instead of 18,600, and the
+# videos had taken half of the owner's Gemini week („სამი დღე გყოფნის"). Low let calques through („შეკვეთილი მკვლელი"). High reads a script
+# only when the checks refused the first edit (editor.final).
+MODEL = os.environ.get("TT_PROOFREAD_MODEL") or "gemini-4-neon-medium"
+HARD_MODEL = "gemini-4-neon-high" if MODEL.startswith("gemini-") else MODEL
 FALLBACK_MODEL = os.environ.get("TT_PROOFREAD_FALLBACK_MODEL") or "claude-sonnet-5-5-high"
 
 # One structured turn (reader._agy: `--json-schema`). Without a schema agy behaves as an agent loop.

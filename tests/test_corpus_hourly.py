@@ -27,12 +27,12 @@ class Base(unittest.TestCase):
         self.state = pathlib.Path(self.tmp.name) / "state.json"
         self.addCleanup(self.tmp.cleanup)
 
-    def run_cycle(self, records, ask, **kw):
+    def run_cycle(self, records, ask, now=NOW, **kw):
         # corpus_review._propose writes lessons; the review itself is what is under test here
         with mock.patch.object(h, "collect", return_value=(records, {"summaries": len(records)}, [])), \
              mock.patch("ops.corpus_review._propose", return_value=([{"wrong": "w", "right": "r", "id": "L1"}], [])) as prop:
             self.propose = prop
-            return h.run(state_path=self.state, ask=ask, now=NOW, tick=False, **kw)
+            return h.run(state_path=self.state, ask=ask, now=now, tick=False, **kw)
 
 
 class Reading(Base):
@@ -79,9 +79,32 @@ class Cycle(Base):
     def test_the_same_text_is_not_read_twice(self):
         ask = mock.Mock(return_value='{"pairs": []}')
         self.run_cycle([rec(TEXT_A)], ask)
-        rep = self.run_cycle([rec(TEXT_A), rec(TEXT_B)], ask)
+        rep = self.run_cycle([rec(TEXT_A), rec(TEXT_B)], ask, now=NOW + dt.timedelta(hours=5))
         self.assertEqual(rep["records"], 1)
         self.assertEqual(ask.call_count, 2)
+
+    def test_a_short_page_waits_and_a_full_one_is_read(self):
+        # The owner, 2026-12-26: „სამი დღე გყოფნის". Seventeen readings of a day hold no more than six pages.
+        ask = mock.Mock(return_value='{"pairs": []}')
+        self.run_cycle([rec(TEXT_A)], ask)  # the first run reads what is there
+        after = lambda hours: NOW + dt.timedelta(hours=hours)  # noqa: E731
+        rep = self.run_cycle([rec(TEXT_B)], ask, now=after(1))
+        self.assertEqual((rep["calls"], rep["read_now"], ask.call_count), (0, 0, 1))
+        self.assertIn("waiting for a full page: 45 of 18000 characters, 1 of 4 h", rep["agy"].replace(str(len(TEXT_B)), "45"))
+        st = json.loads(self.state.read_text(encoding="utf-8"))
+        self.assertEqual((st["watermark"], len(st["seen"])), ("2026-12-17T08:00:00Z", 1))  # nothing is marked read, the clock runs on
+        full = [rec("ბ" * 1100, ref=str(i)) for i in range(30)]  # a full page and a tail of the next
+        rep = self.run_cycle(full, ask, now=after(2))
+        self.assertEqual((rep["chunks"], rep["calls"], rep["agy"]), (2, 1, "answered"))
+        self.assertTrue(18 <= rep["read_now"] < 30, rep["read_now"])
+        rep = self.run_cycle(full, ask, now=after(4))  # four hours after the last time everything was read: the tail too
+        self.assertEqual((rep["calls"], rep["records"], rep["read_now"]), (1, rep["records"], rep["records"]))
+        self.assertEqual(json.loads(self.state.read_text(encoding="utf-8"))["watermark"], "2026-12-17T12:00:00Z")
+
+    def test_a_window_named_by_hand_is_read_at_once(self):
+        ask = mock.Mock(return_value='{"pairs": []}')
+        self.run_cycle([rec(TEXT_A)], ask)
+        self.assertEqual(self.run_cycle([rec(TEXT_B)], ask, since="2026-12-17T07:00:00Z")["calls"], 1)
 
     def test_agy_down_is_a_state_not_a_failure_and_nothing_is_marked_read(self):
         ask = mock.Mock(side_effect=RuntimeError("agy answered nothing"))
