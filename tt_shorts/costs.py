@@ -19,6 +19,12 @@ import sqlite3
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 AUDIO_TOKENS_PER_SECOND = 25  # Gemini bills output audio at 25 tokens per second
 WARN_AT = 0.8
+# USD per million tokens (text in, audio out), the newest price first, from its day on. Read on the pages of both models on 2026-12-27: the voice
+# costs twice as much from 1 January 2027, and with one fixed price the ledger and the monthly limit would have seen half of it.
+TTS_PRICES = {
+    "gemini-3.8-flash-tts": (("2027-01-01", 1.00, 18.00), ("", 0.50, 9.00)),
+    "gemini-3.8-flash-lite-tts": (("2027-01-01", 1.00, 12.00), ("", 0.50, 6.00)),
+}
 
 
 def data_dir():
@@ -68,8 +74,11 @@ def llm_usd(model, tokens_in, tokens_out):
     return None  # price not known: tokens only
 
 
-def tts_usd(text_tokens, audio_tokens):
-    return (text_tokens * env_float("GEMINI_TTS_USD_IN", 0.50) + audio_tokens * env_float("GEMINI_TTS_USD_OUT", 9.00)) / 1e6
+def tts_usd(text_tokens, audio_tokens, model="gemini-3.8-flash-tts", day=None):
+    """A voice without a price of its own counts as the dearest one."""
+    day = day or dt.date.today().isoformat()
+    _, usd_in, usd_out = next(row for row in TTS_PRICES.get(model, TTS_PRICES["gemini-3.8-flash-tts"]) if day >= row[0])
+    return (text_tokens * env_float("GEMINI_TTS_USD_IN", usd_in) + audio_tokens * env_float("GEMINI_TTS_USD_OUT", usd_out)) / 1e6
 
 
 def record_tts(model, usage, audio_seconds, text, slug=None):
@@ -79,7 +88,7 @@ def record_tts(model, usage, audio_seconds, text, slug=None):
                  round(audio_seconds * AUDIO_TOKENS_PER_SECOND))
     text_in = next((usage[k] for k in ("input_tokens", "total_input_tokens", "promptTokenCount") if usage.get(k)),
                    len(text) // 3)
-    record("tts", model, text_in, audio, tts_usd(text_in, audio), slug)
+    record("tts", model, text_in, audio, tts_usd(text_in, audio, model), slug)
 
 
 def limit(con=None):
