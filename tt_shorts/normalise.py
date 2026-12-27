@@ -609,10 +609,42 @@ def _corpus(articles):
                                     else str(a) for a in (articles or [])))
 
 
+def _sentences(text):
+    """(start, end) of every sentence; what stands between two belongs to the second."""
+    out, start = [], 0
+    for m in re.finditer(r"[.!?…]+[“”\"»]?(?=\s|$)", text):
+        out.append((start, m.end()))
+        start = m.end()
+    if text[start:].strip(f" {SEP}"):
+        out.append((start, len(text)))
+    return out
+
+
+def _cut_said(text, quote):
+    """The narration without the sentences that put these words into somebody's mouth: the words follow a colon or
+    begin the sentence. Until 2026-12-27 only the words were cut: two films said „რევაზ ნადარიამ თქვა:.“, and
+    „მოსწავლეები კვლავ უფასოდ იმგზავრებენ“ lost its fact without a trace. A plain sentence that holds them stays whole:
+    it is no quote, and the other checks read it like any sentence."""
+    words = [re.escape(w) for w in quote.strip(" „“”\"«».,;:!?…").split()]
+    if not words:
+        return text
+    said, frm = re.compile(rf"[\s{SEP}]+".join(words)), 0
+    while m := said.search(text, frm):
+        hit = [(a, b) for a, b in _sentences(text) if a < m.end() and m.start() < b]
+        before = text[hit[0][0]:m.start()].strip(f" {SEP}„“”\"«»")
+        if before and not before.endswith(":"):
+            frm = m.end()
+            continue
+        a, b = hit[0][0], hit[-1][1]
+        text = text[:a] + "".join(f" {c}" for c in text[a:b] if c == SEP) + text[b:]
+        frm = a
+    return re.sub(r" {2,}", " ", text).strip()
+
+
 def _drop_unverbatim_quotes(d, articles, ctx):
     """N3, K14: a quote must appear word for word in a source. In the narration a quote mark around words no
     article has is removed (the words stay); a quote scene whose quote no article has goes, with the sentence where
-    the narration repeats it."""
+    the narration says it as a quote (_cut_said)."""
     corpus = _corpus(articles)
     if not corpus:
         return
@@ -630,7 +662,7 @@ def _drop_unverbatim_quotes(d, articles, ctx):
         if sc.get("type") == "quote":
             q = str(sc.get("quote") or sc.get("text") or "")
             if q and news_check.flat(q) not in corpus:
-                d.rewrite(lambda t, q=q: t.replace(q, "").replace(",,", ",").strip())
+                d.rewrite(lambda t, q=q: _cut_said(t, q))
                 d.drop(i)
                 continue
         i += 1

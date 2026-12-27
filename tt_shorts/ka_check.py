@@ -192,6 +192,9 @@ def problems(story, art):
         if norm(q) not in article:
             p.append(f'K14: "{q[:60]}" is quoted but not in the article word for word: use the article\'s exact words or drop it')
 
+    for m in re.finditer(r"[^.!?]*[:;,]\s*[.!?](?=\s|$)", narration):  # „რევაზ ნადარიამ თქვა:.“ went out on 2026-12-18
+        p.append(f'K14: "{m.group(0).strip()[-60:]}" stops before what was said: finish it with the article\'s words or drop it')
+
     for i, typ, n in scene_words(story):
         need = MIN_WORDS.get(typ, MIN_WORDS_DEFAULT)
         if n < need:

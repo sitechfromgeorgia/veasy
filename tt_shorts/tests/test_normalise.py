@@ -247,6 +247,42 @@ class FightingPairs(unittest.TestCase):
         self.assertEqual(types(out), ["hook", "stat", "sign", "points", "end"])
         self.assertEqual(out["scenes"][2]["verb"], "rises")  # the verb its part says (გაიზარდა)
 
+    def test_an_invented_quote_goes_with_the_sentence_that_says_it(self):
+        # the words alone were cut: „მერმა თქვა:.“ went out twice (stories 40650 and 149730)
+        quote = "ავტობუსები ყოველ ერთ წუთში ივლის"
+        for said in (f"ქალაქის მერმა დღის ბოლოს თქვა: {quote}.", f"„{quote}“, განაცხადა ქალაქის მერმა დღის ბოლოს.",
+                     f"ქალაქის მერმა დღის ბოლოს თქვა: „{quote}.“", f"{quote}."):
+            with self.subTest(said):
+                s = story((hook(), HOOK), ({"type": "quote", "text": quote, "by": "მერი"}, said),
+                          ({"type": "points", "items": ["ა", "ბ"]}, FARE), (end(), END))
+                out = normalise.normalise(s, [" ".join((HOOK, FARE, END))]).story
+                self.assertEqual(out["narration"], " ".join((HOOK, FARE, END)))
+                self.assertEqual(types(out), ["hook", "points", "end"])
+                self.assertTrue(normalise.anchors_ok(out))
+
+    def test_the_words_of_a_plain_sentence_stay_when_the_quote_scene_goes(self):
+        # „კვლავ უფასოდ“ was cut out of the sentence and the film said the opposite
+        plain = "სკოლის მოსწავლეები ქალაქის ავტობუსებით კვლავ უფასოდ იმგზავრებენ."
+        s = story((hook(), HOOK), ({"type": "quote", "text": "კვლავ უფასოდ", "by": "მერია"}, plain),
+                  ({"type": "points", "items": ["ა", "ბ"]}, FARE), (end(), END))
+        out = normalise.normalise(s, ["ტექსტი"]).story
+        self.assertEqual(out["narration"], s["narration"])
+        self.assertNotIn("quote", types(out))
+
+    def test_a_quote_cut_by_a_scene_boundary_goes_whole(self):
+        sep = normalise.SEP
+        text = f"პირველი ამბავი. მერმა თქვა: ავტობუსები ყოველ {sep} ერთ წუთში ივლის. ბოლო ამბავი."
+        self.assertEqual(normalise._cut_said(text, "ავტობუსები ყოველ ერთ წუთში ივლის."), f"პირველი ამბავი. {sep} ბოლო ამბავი.")
+        self.assertEqual(normalise._cut_said("ფასი 2.5 ლარია. მეტი tbilisi.today-ზე.", "ავტობუსი"), "ფასი 2.5 ლარია. მეტი tbilisi.today-ზე.")
+        self.assertEqual(normalise._cut_said("ერთი. ორი თქვა: სამი. სამი. ოთხი სამი ხუთი.", "სამი"), "ერთი. ოთხი სამი ხუთი.")
+
+    def test_a_sentence_that_stops_at_its_colon_is_refused(self):
+        def stops(text):
+            s = story((hook(), HOOK), ({"type": "points", "items": ["ა", "ბ"]}, text), (end(), END))
+            return [p for p in ka_check.problems(s, {"text": s["narration"]}) if "stops before" in p]
+        self.assertEqual(len(stops("სასამართლოს თავმჯდომარემ რევაზ ნადარიამ თქვა:. პლენუმს ცხრა თვე აქვს.")), 1)
+        self.assertEqual(stops("სასამართლოს თავმჯდომარემ თქვა: პლენუმს ცხრა თვე აქვს. ფასი 6,6 ლარია, ანუ მეტი."), [])
+
     def test_an_unsourced_quote_mark_goes_and_the_anchors_follow(self):
         # _drop_unverbatim_quotes rewrote the narration under the anchors
         text = FARE.replace("ისევ ერთ ლარად დარჩა", "„ისევ ერთ ლარად დარჩა“")
